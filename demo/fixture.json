@@ -1,0 +1,30 @@
+{
+  "openapi": "3.0.3",
+  "info": {
+    "title": "Warehouse",
+    "version": "1.0"
+  },
+  "paths": {
+    "/stock/{sku}": {
+      "get": {
+        "operationId": "lookup_stock",
+        "summary": "Look up stock by SKU",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "sku",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Stock level"
+          }
+        }
+      }
+    }
+  }
+}
