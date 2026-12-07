@@ -242,12 +242,15 @@ class BridgeTests(unittest.TestCase):
 
     def test_serve_survives_garbage_and_writes_one_line_per_answer(self):
         stdin = io.BytesIO(b'not json\n\n{"jsonrpc":"2.0","method":"notifications/initialized"}\n'
+                           b'{"jsonrpc":"2.0","id":8,"method":"tools/call","params":{"name":"missing"}}\n'
                            b'{"jsonrpc":"2.0","id":9,"method":"ping"}\n')
+        self.bridge.operations["missing"].input_schema["required"] = 5  # a schema the checker chokes on
         stdout = io.BytesIO()
-        self.bridge.serve(stdin, stdout)
+        with contextlib.redirect_stderr(io.StringIO()):
+            self.bridge.serve(stdin, stdout)
         answers = [json.loads(line) for line in stdout.getvalue().splitlines()]
-        self.assertEqual([a.get("id") for a in answers], [None, 9])
-        self.assertEqual(answers[0]["error"]["code"], -32700)
+        self.assertEqual([a.get("id") for a in answers], [None, None, 9])
+        self.assertEqual([a["error"]["code"] for a in answers[:2]], [-32700, -32603])
 
 
 class CliTests(unittest.TestCase):
