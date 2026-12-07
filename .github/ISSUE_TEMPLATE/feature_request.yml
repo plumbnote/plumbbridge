@@ -1,0 +1,10 @@
+name: Feature request
+description: Something PlumbBridge should handle
+labels: ["enhancement"]
+body:
+  - type: textarea
+    attributes:
+      label: What are you trying to connect, and what stops you?
+      description: For an unsupported OpenAPI feature, paste the smallest fragment that uses it.
+    validations:
+      required: true
