@@ -14,7 +14,7 @@ For developers who want an agent to use an existing HTTP API without writing a t
 
 ![Animated terminal output from the second half of the included PlumbBridge demo](assets/preview.gif)
 
-From the repository root, with Python 3.8 or newer:
+From the repository root, with Python 3.9 or newer:
 
 ```sh
 python demo/run.py
@@ -147,6 +147,6 @@ Add a second query parameter to `lookup_stock` in the fixture and rerun the demo
 python -m unittest discover -s tests -v
 ```
 
-See [CONTRIBUTING.md](CONTRIBUTING.md), [SECURITY.md](SECURITY.md) and [CHANGELOG.md](CHANGELOG.md). No licence has been chosen yet; until a `LICENSE` file is added, all rights are reserved.
+See [CONTRIBUTING.md](CONTRIBUTING.md), [SECURITY.md](SECURITY.md) and [CHANGELOG.md](CHANGELOG.md). Released under the [MIT licence](LICENSE).
 
 Built by [Plumbnote](https://plumbnote.com).

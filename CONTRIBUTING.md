@@ -14,4 +14,4 @@ python -m plumbbridge tools demo/fixture.json
 - `plumbbridge serve` must write nothing but MCP messages to stdout.
 - Report vulnerabilities privately. See [SECURITY.md](SECURITY.md).
 
-The project has no licence file yet, so the terms for contributions are not settled. Until one is added, open an issue before sending a pull request.
+PlumbBridge is released under the [MIT licence](LICENSE). Contributions are accepted under the same licence.

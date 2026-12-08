@@ -1,5 +1,5 @@
 [build-system]
-requires = ["setuptools>=61"]
+requires = ["setuptools>=77.0"]
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -7,7 +7,8 @@ name = "plumbbridge"
 dynamic = ["version"]
 description = "OpenAPI operations as agent tools"
 readme = "README.md"
-requires-python = ">=3.8"
+license = "MIT"
+requires-python = ">=3.9"
 authors = [{ name = "Plumbnote" }]
 keywords = ["openapi", "model-context-protocol", "tool-calling", "developer-tools"]
 dependencies = []
