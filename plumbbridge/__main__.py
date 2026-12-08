@@ -93,7 +93,10 @@ def _seconds(text: str) -> float:
 
 
 def main(argv: Optional[List[str]] = None) -> int:
-    parser = argparse.ArgumentParser(prog="plumbbridge", description="OpenAPI operations as agent tools.")
+    parser = argparse.ArgumentParser(
+        prog="plumbbridge", description="OpenAPI operations as agent tools.",
+        epilog="exit codes (shared by all Plumb apps): 0 success (also when serve is stopped with Ctrl-C); "
+               "2 could not do it (bad option, unreadable or invalid description, no tools).")
     parser.add_argument("--version", action="version", version=f"plumbbridge {__version__}")
     commands = parser.add_subparsers(dest="command", required=True)
     for name, text in (("tools", "print the tool definitions as JSON, without calling anything"),

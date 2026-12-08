@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+Upgrade notes: no exit code changes. The README now lists the exit-code table shared by all Plumb apps (`2` for every error; `0` when `serve` is stopped with Ctrl-C or by closing its input).
+
 Fixes from the strict review (review2):
 
 - Requests follow the OpenAPI defaults for serialization: query arrays and objects in `form` style with `explode` true or false, path parameters in `simple` style. Operations using other styles, or array or object path parameters, are skipped instead of sending a wrong request. A `null` query argument leaves the parameter out.

@@ -162,6 +162,21 @@ with a policy such as:
 
 Checked end to end with a scripted stdio client and a local test API: `tools/list` returned both tools, `lookup_stock` was forwarded and returned the API's answer, `reserve_stock` was held for approval, an unknown tool was denied, and the audit log was written. Not yet checked with a desktop MCP client. `mcp-proxy` needs a PlumbGate newer than v1.1.1 (at the time of writing, its `main` branch). PlumbGate rejects JSON-RPC batches, so through the proxy batching is not available.
 
+## Exit codes
+
+The same in every Plumb app:
+
+| Code | Meaning |
+|---|---|
+| 0 | Success. |
+| 1 | The check ran and found something (a broken handoff, a rejected or unconfirmed repair, a failed gate). |
+| 2 | Could not do it: wrong command line, or bad, missing, empty or corrupt input, an unknown app, or the operation or fetch failed. |
+| 3 | PlumbGate only: the call is held for approval. |
+| 4 | PlumbGate only: the call is denied. |
+| 130 | Interrupted (Ctrl+C). |
+
+In PlumbBridge, `tools` and `serve` exit `0` on success and `2` when the command could not run (an unreadable or invalid description, a bad option, no exposed tools, a missing `--base-url`). `1`, `3` and `4` are not used. Stopping `serve` with Ctrl-C or by closing its input is a normal stop and exits `0`, not `130`.
+
 ## Limits
 
 - OpenAPI 3.x in **JSON** only. Convert YAML first. Swagger 2.0 is not supported.
