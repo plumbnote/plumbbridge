@@ -35,7 +35,7 @@ def _base_url(spec: dict, override: Optional[str]) -> str:
         raise SpecError("the base URL must not contain user:password@, a ?query or a #fragment: the URL is shown "
                         "in logs and tool results. Send credentials with --header-env instead")
     if parts.scheme not in ("http", "https") or not parts.netloc or "{" in url:
-        shown = "the --base-url value" if override else repr(url)
+        shown = "the --base-url value" if override else repr(url) if url else "the description has no servers entry"
         hint = (f" The description's server is relative ({described}); pass --base-url with the host only "
                 "and that path is added." if described.startswith("/") and not override else "")
         raise SpecError(f"no absolute http(s) server URL to call ({shown}).{hint} "
@@ -130,7 +130,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     except SpecError as exc:
         print(f"plumbbridge: error: {exc}", file=sys.stderr)
         return 2
-    print(f"plumbbridge {__version__}: serving {len(exposed)} tool(s) for {bridge.base_url} on stdio",
+    print(f"plumbbridge {__version__}: serving {len(exposed)} tool{'' if len(exposed) == 1 else 's'} for {bridge.base_url} on stdio",
           file=sys.stderr)
     try:
         bridge.serve(sys.stdin.buffer, sys.stdout.buffer)

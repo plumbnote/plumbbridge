@@ -584,6 +584,12 @@ class BaseUrlTests(unittest.TestCase):
             _base_url(spec, None)
         self.assertEqual(_base_url({"servers": {"not": "a list"}}, "http://h"), "http://h")
 
+    def test_no_servers_entry_is_named_instead_of_an_empty_quoted_url(self):
+        with self.assertRaises(SpecError) as caught:
+            _base_url({}, None)
+        self.assertIn("(the description has no servers entry)", str(caught.exception))
+        self.assertNotIn("('')", str(caught.exception))
+
     def test_pb07_credentials_in_the_base_url_are_refused_without_echo(self):
         for url in ("http://user:SECRETPW@127.0.0.1:1", "http://127.0.0.1:1/?api_key=SECRETQ",
                     "http://127.0.0.1:1/#SECRETF", "user:SECRETPW@host"):
@@ -689,6 +695,7 @@ class CliTests(unittest.TestCase):
         self.assertEqual(api.seen[0][1], "/stock/A-100")
         self.assertEqual(api.seen[0][2]["X-Api-Key"], "k-123")
         self.assertNotIn(b"k-123", done.stdout + done.stderr)  # the secret reaches the API only
+        self.assertIn(b"serving 1 tool for http://127.0.0.1:", done.stderr)  # not "1 tool(s)"
 
     def test_demo_runs_end_to_end(self):
         done = subprocess.run([sys.executable, "demo/run.py"], capture_output=True, text=True, cwd=str(ROOT), timeout=60)
