@@ -1,6 +1,6 @@
 # PlumbBridge
 
-![PlumbBridge — Give an agent a typed API tool](assets/logo.png)
+![PlumbBridge — Give an agent a typed API tool](https://raw.githubusercontent.com/plumbnote/plumbbridge/main/assets/logo.png)
 
 ![openapi](https://img.shields.io/badge/openapi-79CCF3?style=flat-square) ![model-context-protocol](https://img.shields.io/badge/model--context--protocol-79CCF3?style=flat-square) ![tool-calling](https://img.shields.io/badge/tool--calling-79CCF3?style=flat-square)
 
@@ -12,7 +12,7 @@ For developers who want an agent to use an existing HTTP API without writing a t
 
 ## See it run
 
-![Animated terminal output from the second half of the included PlumbBridge demo](assets/preview.gif)
+![Animated terminal output from the second half of the included PlumbBridge demo](https://raw.githubusercontent.com/plumbnote/plumbbridge/main/assets/preview.gif)
 
 From the repository root, with Python 3.9 or newer:
 
@@ -33,7 +33,7 @@ not exposed  POST /stock/{sku}/reservations -> reserve_stock  (add --tool reserv
 [
   {
     "name": "lookup_stock",
-    "description": "Look up stock by SKU",
+    "description": "Look up stock by SKU (GET /stock/{sku})",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -52,7 +52,15 @@ not exposed  POST /stock/{sku}/reservations -> reserve_stock  (add --tool reserv
         "sku"
       ],
       "additionalProperties": false
-    }
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true,
+      "title": "Look up stock by SKU"
+    },
+    "title": "Look up stock by SKU"
   }
 ]
 
@@ -64,6 +72,7 @@ $ plumbbridge serve demo/fixture.json --base-url http://127.0.0.1:<port>
 
 -> tools/call lookup_stock {"sku": "A-100", "warehouse": "north"}
 <- HTTP 200 OK
+Content-Type: application/json
 {"sku": "A-100", "warehouse": "north", "on_hand": 30}
 
 -> tools/call lookup_stock {"sku": "A-100", "warehouse": "east"}
@@ -79,7 +88,13 @@ The write operation reserve_stock was never exposed: pass --tool reserve_stock t
 
 ## Use it with your API
 
-No install is needed from a checkout (`python -m plumbbridge ...`). To get the `plumbbridge` command, run `python -m pip install .` in the repository root. It is not on PyPI.
+PlumbBridge is not on PyPI and has no one-line installer. Install the `plumbbridge` command straight from GitHub (Python 3.9 or newer, no dependencies):
+
+```sh
+python -m pip install "git+https://github.com/plumbnote/plumbbridge.git"
+```
+
+From a checkout, no install is needed (`python -m plumbbridge ...`), or run `python -m pip install .` in the repository root.
 
 **1. Inspect.** Print the tool definitions without calling anything. A report on stderr lists what is exposed, what is held back, and what was skipped and why.
 
@@ -100,7 +115,8 @@ plumbbridge tools openapi.json --tool lookup_stock --tool reserve_stock
   "mcpServers": {
     "warehouse": {
       "command": "plumbbridge",
-      "args": ["serve", "/path/to/openapi.json", "--header-env", "Authorization=WAREHOUSE_AUTH"],
+      "args": ["serve", "/path/to/openapi.json", "--base-url", "https://warehouse.example.com",
+               "--header-env", "Authorization=WAREHOUSE_AUTH"],
       "env": { "WAREHOUSE_AUTH": "Bearer ..." }
     }
   }
@@ -110,38 +126,61 @@ plumbbridge tools openapi.json --tool lookup_stock --tool reserve_stock
 | Option | Meaning |
 | --- | --- |
 | `--tool NAME` | Expose exactly this operation. Repeatable. Without it: every GET and HEAD operation. |
-| `--base-url URL` | API root to call. Default: the first `servers` entry of the description. |
+| `--base-url URL` | API root to call. Default: the first `servers` entry of the description (variables take their `default`). Required with `--header-env`. If the description's server is relative (`/api/v1`) and you give a host only, the path is added. Must not contain `user:password@`, a query or a fragment. |
 | `--header-env HEADER=ENV_VARIABLE` | Send `HEADER` with the value of `ENV_VARIABLE` on every request. The value is never shown to the agent. Repeatable. |
-| `--timeout SECONDS` | How long to wait for the API. Default 30. |
+| `--timeout SECONDS` | How long to wait for the API, above 0. Default 30. |
 
-Without `--base-url`, the host that receives your requests and credentials comes from the description's `servers` entry, so always pass `--base-url` for a description you did not write. One trailing newline in a `--header-env` value is dropped; any other line break is refused at startup.
+Credentials are only sent to a host you name yourself: `--header-env` without `--base-url` is refused, because the description's `servers` entry may point anywhere. Without credentials, the first `servers` entry is used when `--base-url` is not given; check it in the startup line on stderr. One trailing newline in a `--header-env` value is dropped; any other line break, an empty value or a character outside Latin-1 is refused at startup. `serve` refuses to start with no exposed tools. Above 40 exposed tools it prints a warning, since agents choose less accurately among many tools.
 
-When the agent calls a tool, PlumbBridge checks the arguments against the input schema, builds the request from the operation's method and path template, and returns `HTTP <status>` plus the response body as text. Bad arguments are rejected before any request is sent. API errors, redirects and network failures come back as tool errors the agent can read.
+When the agent calls a tool, PlumbBridge checks the arguments against the input schema, builds the request from the operation's method and path template, and returns `HTTP <status>`, the `Content-Type`, `Location` and `Retry-After` headers when present, and the response body as text (decoded with the response's charset; a non-text body is summarised as `[<n> bytes of <type>]`). Tool definitions carry a `title` and `annotations` (`readOnlyHint` for GET and HEAD, `destructiveHint` for DELETE), and the description ends with the method and path. Bad arguments are rejected before any request is sent. API errors, redirects and network failures come back as tool errors the agent can read.
 
-## Explore the fixture
+## Put PlumbGate in front
 
-Read an inventory operation → Build the input contract → Inspect the generated definition → Call it.
+PlumbBridge has no per-call approval of its own. [PlumbGate](https://github.com/plumbnote/plumbgate)'s `mcp-proxy` adds one: it sits between the MCP client and `plumbbridge serve`, evaluates each `tools/call` against a policy, forwards allowed calls, refuses denied ones and holds the rest for a human, writing every decision to an audit log.
 
-Add a second query parameter to `lookup_stock` in the fixture and rerun the demo to see the input schema change.
+```json
+{
+  "mcpServers": {
+    "warehouse": {
+      "command": "plumbgate",
+      "args": ["mcp-proxy", "--policy", "/path/policy.json", "--queue", "/path/queue.json",
+               "--audit", "/path/audit.jsonl", "--",
+               "plumbbridge", "serve", "/path/to/openapi.json", "--base-url", "https://warehouse.example.com",
+               "--tool", "lookup_stock", "--tool", "reserve_stock"]
+    }
+  }
+}
+```
 
-[Edit the sample input](demo/fixture.json) · [Inspect the demo source](demo/run.py)
+with a policy such as:
+
+```json
+{"name": "warehouse", "default": "deny", "rules": [
+  {"action": "lookup_stock", "decision": "allow"},
+  {"action": "reserve_stock", "decision": "request_approval", "reason": "reservations need review"}]}
+```
+
+Checked end to end with a scripted stdio client and a local test API: `tools/list` returned both tools, `lookup_stock` was forwarded and returned the API's answer, `reserve_stock` was held for approval, an unknown tool was denied, and the audit log was written. Not yet checked with a desktop MCP client. `mcp-proxy` needs a PlumbGate newer than v1.1.1 (at the time of writing, its `main` branch). PlumbGate rejects JSON-RPC batches, so through the proxy batching is not available.
 
 ## Limits
 
 - OpenAPI 3.x in **JSON** only. Convert YAML first. Swagger 2.0 is not supported.
-- Only local references (`#/...`). An operation that uses an external or recursive reference is skipped with a reason.
-- Path and query parameters and `application/json` request bodies. Operations with required header or cookie parameters, or a required body of another media type, are skipped. Optional ones are left out of the tool.
-- Query arrays are sent as repeated keys. Other OpenAPI serialization styles are not implemented.
-- Argument checking covers type, enum, required fields, properties and array items. It is not a full JSON Schema validator.
-- Authentication is static headers from environment variables. No OAuth flows.
-- MCP over stdio only, tools only. Protocol versions 2024-11-05, 2025-03-26 and 2025-06-18. Tested with the project's own protocol tests, not yet against specific MCP clients.
-- Responses are returned as text and cut at 1 MB.
+- Only local references (`#/...`). An operation whose parameters or request body use an external or recursive reference is skipped with a reason. Response schemas are never read.
+- Path and query parameters, and JSON request bodies (`application/json` or `application/*+json`, with or without parameters such as `charset`). Operations with required header or cookie parameters, or a required body of another media type, are skipped. Optional ones are left out of the tool and listed as `note:` lines in the report.
+- Serialization: the OpenAPI defaults only. Query parameters use `form` style (arrays as repeated keys, or comma-separated with `explode: false`; objects as `key=value` pairs, or `name=k,v` with `explode: false`). Path parameters use `simple` style for single values. Operations using `deepObject`, `matrix`, `label`, `spaceDelimited` or `pipeDelimited`, or an array or object path parameter, are skipped. A `null` query argument leaves the parameter out.
+- `readOnly` properties are removed from request body schemas. OpenAPI 3.0 `nullable: true` becomes a `["<type>", "null"]` type list.
+- Operations or path items with their own `servers` are skipped: their requests and credentials would go to another host. Description paths with `.` or `..` segments, or encoded dots, slashes or backslashes, are skipped.
+- `trace` and the other write methods are only exposed when named with `--tool`.
+- Argument checking covers type (including type lists), enum, required fields, properties and array items. It is not a full JSON Schema validator.
+- Authentication is static headers from environment variables, sent on every request. `securitySchemes` and `security` in the description are ignored: an API key that must go in the query or a cookie cannot be supplied, and the header is also sent to operations marked `security: []`. No OAuth flows.
+- MCP over stdio only, tools only. Protocol versions 2024-11-05, 2025-03-26 (including JSON-RPC batches), 2025-06-18 and 2025-11-25. Up to four tool calls run at once, so `ping` is answered during a slow call, and `notifications/cancelled` drops the answer to a cancelled call (the HTTP request itself still completes). Tested with the project's own protocol tests, not yet against specific MCP clients.
+- Responses are returned as text and cut at 1 MB. `--timeout` limits each network operation and the time to read the whole body; it does not cap DNS resolution or a server that sends its headers very slowly.
 
 ## Roadmap
 
 - [x] **Specification support** — Resolve references and validate path and query parameters.
 - [x] **Local MCP server** — Expose selected operations with tools/list and tools/call.
-- [ ] **Deployment controls** — Credential injection from the environment, operation selection and stdio transport tests are in. Still open: per-call approval or policy, OAuth, an HTTP transport.
+- [ ] **Deployment controls** — Credential injection from the environment, operation selection and stdio transport tests are in. Per-call approval and policy: use [PlumbGate in front](#put-plumbgate-in-front). Still open: OAuth, an HTTP transport.
 
 ## Development
 
@@ -150,5 +189,9 @@ python -m unittest discover -s tests -v
 ```
 
 See [CONTRIBUTING.md](CONTRIBUTING.md), [SECURITY.md](SECURITY.md) and [CHANGELOG.md](CHANGELOG.md). Released under the [MIT licence](LICENSE).
+
+## More from Plumbnote
+
+[PlumbGate](https://github.com/plumbnote/plumbgate) (approve or deny agent tool calls) · [PlumbCheck](https://github.com/plumbnote/plumbcheck) (test what agents do with tools) · [PlumbCenter](https://github.com/plumbnote/plumbcenter) (install and launch the Plumbnote apps)
 
 Built by [Plumbnote](https://plumbnote.com).

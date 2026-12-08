@@ -1,6 +1,24 @@
 # Changelog
 
-## 0.1.0 (prepared, not released)
+## [Unreleased]
+
+Fixes from the strict review (review2):
+
+- Requests follow the OpenAPI defaults for serialization: query arrays and objects in `form` style with `explode` true or false, path parameters in `simple` style. Operations using other styles, or array or object path parameters, are skipped instead of sending a wrong request. A `null` query argument leaves the parameter out.
+- Only parameters and the request body are resolved, so a recursive or large response schema no longer skips an operation.
+- `readOnly` properties are removed from request body schemas; OpenAPI 3.0 `nullable` becomes a type list; argument checking understands type lists and accepts `1.0` as an integer.
+- JSON request bodies with media type parameters or `application/*+json` are supported and sent with their declared `Content-Type`. Optional parts left out of a tool are reported as `note:` lines.
+- Operations or path items with their own `servers`, and description paths with `.`/`..` segments or encoded dots, slashes or backslashes, are skipped. `trace` is supported (opt-in) and `x-` keys under `paths` are ignored.
+- `--header-env` now requires `--base-url`, so credentials never go to a host named only by the description. A base URL with `user:password@`, a query or a fragment is refused without being echoed.
+- Relative `servers` URLs are joined with a host-only `--base-url`; server variables take their `default`.
+- Startup validation: `--timeout` must be above 0; header names must be valid HTTP tokens; empty and non-Latin-1 header values are refused with distinct messages; `serve` with no exposed tools exits 2; more than 40 exposed tools prints a warning.
+- Malformed operations (for example a non-object schema) are skipped instead of crashing the CLI; a description nested too deeply to parse is a clean error.
+- MCP: protocol 2025-11-25 is offered; JSON-RPC batches are answered; `jsonrpc` and id types are checked; client responses are never answered; requests other than `ping` are refused before `initialize`, and a second `initialize` is refused; an internal error keeps the request id. `tools/call` runs on a small pool so `ping` is answered during a slow call, and cancelled calls get no answer. Oversized messages are refused. A closed stdout or Ctrl-C ends the server quietly.
+- Tools carry `title` and `annotations` (`readOnlyHint`, `destructiveHint`, `idempotentHint`, `openWorldHint`), and the description includes the operation's description and its method and path.
+- Tool results include `Content-Type`, `Location` and `Retry-After` when present, decode text with the response charset and summarise binary bodies. `--timeout` also limits the time to read the whole response body.
+- A release workflow builds the wheel and sdist on `v*` tags and attaches them, with `SHA256SUMS.txt`, to a GitHub release. No PyPI publishing.
+
+## 0.1.0 (not released)
 
 First working version. The earlier repository state was a 19-line preview script.
 

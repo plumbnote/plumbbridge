@@ -18,6 +18,7 @@ Report privately through GitHub: **Security → Report a vulnerability** on the 
 ## Design notes
 
 - The agent chooses tool arguments. It never chooses the host, the method or the path template: those come from the description and `--base-url`, which the operator supplies.
+- Credentials (`--header-env`) are only sent when `--base-url` is given: a downloaded description's `servers` entry is never trusted with them. Operations or path items with their own `servers`, and description paths with `.`/`..` segments or encoded dots, slashes or backslashes, are skipped. A base URL containing `user:password@`, a query or a fragment is refused without being echoed.
 - Path arguments are percent-encoded as one segment. Empty, `.` and `..` are rejected.
 - Only GET and HEAD operations are exposed by default. Naming an operation with `--tool` is the operator's decision that an agent may call it. PlumbBridge has no per-call approval step.
 - Redirects are reported to the agent as errors and not followed, so an injected credential is only sent to the configured base URL.
