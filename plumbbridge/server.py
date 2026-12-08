@@ -66,6 +66,25 @@ def _fits(value: Any, kind: str) -> bool:
     return isinstance(value, _TYPES[kind])
 
 
+def _ints(value: Any, schema: Any) -> Any:
+    """value with integral floats turned into ints where schema says integer: check() accepts 1.0, strict APIs do not."""
+    if not isinstance(schema, dict):
+        return value
+    if isinstance(value, float) and value.is_integer() and "integer" in _kinds(schema) and "number" not in _kinds(schema):
+        return int(value)
+    if isinstance(value, dict):
+        properties = schema.get("properties") or {}
+        return {k: _ints(v, properties.get(k)) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_ints(v, schema.get("items")) for v in value]
+    return value
+
+
+def _kinds(schema: Dict[str, Any]) -> List[Any]:
+    kind = schema.get("type")
+    return kind if isinstance(kind, list) else [kind]
+
+
 def _text(value: Any) -> str:
     if isinstance(value, bool):
         return "true" if value else "false"
@@ -142,7 +161,7 @@ class Bridge:
         headers = {"Accept": "application/json", "User-Agent": f"plumbbridge/{__version__}", **self.headers}
         data = None
         if BODY in arguments:
-            data = json.dumps(arguments[BODY]).encode("utf-8")
+            data = json.dumps(_ints(arguments[BODY], (op.input_schema.get("properties") or {}).get(BODY))).encode("utf-8")
             headers["Content-Type"] = op.content_type
         where = f"{op.method.upper()} {_safe(url)}"
         deadline = time.monotonic() + self.timeout

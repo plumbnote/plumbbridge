@@ -118,14 +118,18 @@ def _input(schema: Any) -> Any:
         return [_input(item) for item in schema]
     if not isinstance(schema, dict):
         return schema
-    out = {key: _input(value) for key, value in schema.items() if key not in ("nullable", "readOnly")}
+    out = {key: _input(value) for key, value in schema.items()
+           if key not in ("nullable", "readOnly", "properties")}
     properties = schema.get("properties")
     if isinstance(properties, dict):
-        # readOnly fields are set by the server; a request must not have to supply them
+        # readOnly fields are set by the server; a request must not have to supply them.
+        # The map is keyed by property names, not keywords: a property called "nullable" stays.
         hidden = [k for k, v in properties.items() if isinstance(v, dict) and v.get("readOnly") is True]
-        out["properties"] = {k: v for k, v in out["properties"].items() if k not in hidden}
+        out["properties"] = {k: _input(v) for k, v in properties.items() if k not in hidden}
         if isinstance(schema.get("required"), list):
             out["required"] = [k for k in schema["required"] if k not in hidden]
+    elif "properties" in schema:
+        out["properties"] = properties
     if schema.get("nullable") is True and isinstance(schema.get("type"), str):
         out["type"] = [schema["type"], "null"]
     return out

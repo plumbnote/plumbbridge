@@ -6,7 +6,7 @@ Fixes from the strict review (review2):
 
 - Requests follow the OpenAPI defaults for serialization: query arrays and objects in `form` style with `explode` true or false, path parameters in `simple` style. Operations using other styles, or array or object path parameters, are skipped instead of sending a wrong request. A `null` query argument leaves the parameter out.
 - Only parameters and the request body are resolved, so a recursive or large response schema no longer skips an operation.
-- `readOnly` properties are removed from request body schemas; OpenAPI 3.0 `nullable` becomes a type list; argument checking understands type lists and accepts `1.0` as an integer.
+- `readOnly` properties are removed from request body schemas; OpenAPI 3.0 `nullable` becomes a type list; argument checking understands type lists and accepts `1.0` as an integer, which is sent as `1` (also inside a JSON body). A body property literally named `nullable` or `readOnly` is kept.
 - JSON request bodies with media type parameters or `application/*+json` are supported and sent with their declared `Content-Type`. Optional parts left out of a tool are reported as `note:` lines.
 - Operations or path items with their own `servers`, and description paths with `.`/`..` segments or encoded dots, slashes or backslashes, are skipped. `trace` is supported (opt-in) and `x-` keys under `paths` are ignored.
 - `--header-env` now requires `--base-url`, so credentials never go to a host named only by the description. A base URL with `user:password@`, a query or a fragment is refused without being echoed.

@@ -429,6 +429,36 @@ class StrictReviewTests(unittest.TestCase):
         self.assertFalse(is_error)
         self.assertEqual(self.api.seen[0][2]["Content-Type"], "application/vnd.api+json; charset=utf-8")
 
+    def test_properties_named_like_keywords_are_kept(self):
+        # A property called "nullable" or "readOnly" is a field, not a keyword: it must stay in the tool.
+        operations, _ = build(spec_with({"/cols": {"post": {"operationId": "cols", "requestBody": {
+            "required": True, "content": {"application/json": {"schema": {
+                "type": "object", "required": ["nullable", "name"],
+                "properties": {"nullable": {"type": "boolean"}, "readOnly": {"type": "boolean"},
+                               "name": {"type": "string", "nullable": True}}}}}}}}}))
+        body = operations[0].input_schema["properties"]["body"]
+        self.assertEqual(sorted(body["properties"]), ["name", "nullable", "readOnly"])
+        self.assertEqual(body["properties"]["name"], {"type": ["string", "null"]})
+        self.assertEqual(body["required"], ["nullable", "name"])
+
+    def test_integral_float_is_sent_as_an_integer_in_the_body(self):
+        operations, _ = build(spec_with({"/n": {"post": {"operationId": "n", "requestBody": {
+            "required": True, "content": {"application/json": {"schema": {
+                "type": "object", "properties": {"units": {"type": "integer"}, "price": {"type": "number"},
+                                                 "ids": {"type": "array", "items": {"type": "integer"}}}}}}}}}}))
+        bridge = Bridge(operations, self.base, timeout=5)
+        is_error, _ = self.call("n", {"body": {"units": 5.0, "price": 2.0, "ids": [1.0, 2]}}, bridge)
+        self.assertFalse(is_error)
+        self.assertEqual(json.loads(self.api.seen[0][3]), {"units": 5, "price": 2.0, "ids": [1, 2]})
+        self.assertEqual(self.api.seen[0][3], b'{"units": 5, "price": 2.0, "ids": [1, 2]}')
+
+    def test_failure_messages_never_show_query_values(self):
+        bridge = Bridge(build(API_SPEC)[0], "http://127.0.0.1:1", timeout=2)
+        is_error, text = self.call("get_item", {"id": "a", "tag": ["SECRETQ"]}, bridge)
+        self.assertTrue(is_error)
+        self.assertIn("GET http://127.0.0.1:1/items/a failed", text)
+        self.assertNotIn("SECRETQ", text)
+
     def test_pb08_dropped_optional_parts_are_reported(self):
         operations, skipped = build(spec_with({"/x": {"post": {
             "parameters": [{"in": "header", "name": "X-Trace"}],
