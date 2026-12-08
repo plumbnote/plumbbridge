@@ -114,6 +114,8 @@ plumbbridge tools openapi.json --tool lookup_stock --tool reserve_stock
 | `--header-env HEADER=ENV_VARIABLE` | Send `HEADER` with the value of `ENV_VARIABLE` on every request. The value is never shown to the agent. Repeatable. |
 | `--timeout SECONDS` | How long to wait for the API. Default 30. |
 
+Without `--base-url`, the host that receives your requests and credentials comes from the description's `servers` entry, so always pass `--base-url` for a description you did not write. One trailing newline in a `--header-env` value is dropped; any other line break is refused at startup.
+
 When the agent calls a tool, PlumbBridge checks the arguments against the input schema, builds the request from the operation's method and path template, and returns `HTTP <status>` plus the response body as text. Bad arguments are rejected before any request is sent. API errors, redirects and network failures come back as tool errors the agent can read.
 
 ## Explore the fixture

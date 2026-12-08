@@ -30,7 +30,16 @@ def _headers(pairs: List[str]) -> Dict[str, str]:
             raise SpecError(f"--header-env expects HEADER=ENV_VARIABLE, got {pair!r}")
         if not os.environ.get(variable):
             raise SpecError(f"environment variable {variable} (for header {name}) is not set")
-        headers[name] = os.environ[variable]
+        # Secrets read from files in CI often end with one newline: that one is dropped.
+        value = os.environ[variable]
+        value = value[:-2] if value.endswith("\r\n") else value[:-1] if value.endswith("\n") else value
+        # The messages below must never contain the value itself.
+        if any(c in name for c in "\r\n\0: "):
+            raise SpecError(f"header name for {variable} contains a space, colon or control character")
+        if not value or any(c in value for c in "\r\n\0"):
+            raise SpecError(f"environment variable {variable} (for header {name}) is empty or contains a "
+                            "line break or NUL character, which cannot be sent in an HTTP header")
+        headers[name] = value
     return headers
 
 

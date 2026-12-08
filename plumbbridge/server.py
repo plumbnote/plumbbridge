@@ -6,7 +6,7 @@ import sys
 import urllib.error
 import urllib.request
 from typing import Any, BinaryIO, Dict, List, Optional
-from urllib.parse import quote, urlencode
+from urllib.parse import quote, urlencode, urlsplit
 
 from . import __version__
 from .openapi import BODY, Operation
@@ -89,19 +89,25 @@ class Bridge:
             return _result(f"Rejected before any request was sent: {problem}", True)
 
         url = self.base_url + path + ("?" + urlencode(query) if query else "")
+        # A path from the description must never move the request, and the credentials, to another host.
+        if urlsplit(url)[:2] != urlsplit(self.base_url)[:2]:
+            return _result("Rejected before any request was sent: the operation's path leaves the base URL", True)
         headers = {"Accept": "application/json", "User-Agent": f"plumbbridge/{__version__}", **self.headers}
         data = None
         if BODY in arguments:
             data = json.dumps(arguments[BODY]).encode("utf-8")
             headers["Content-Type"] = "application/json"
-        request = urllib.request.Request(url, data=data, headers=headers, method=op.method.upper())
         try:
+            request = urllib.request.Request(url, data=data, headers=headers, method=op.method.upper())
             with self._opener.open(request, timeout=self.timeout) as response:
                 return _result(_render(response.status, response.reason, response), False)
         except urllib.error.HTTPError as exc:
             return _result(_render(exc.code, exc.reason, exc), True)
-        except (OSError, ValueError) as exc:  # URLError and timeouts are OSError
+        except OSError as exc:  # URLError and timeouts
             return _result(f"{op.method.upper()} {url} failed: {getattr(exc, 'reason', exc)}", True)
+        except ValueError:
+            # http.client quotes the offending header value in its message, so the text is not passed on
+            return _result(f"{op.method.upper()} {url} failed: the request could not be built", True)
 
     def handle(self, message: Any) -> Optional[Dict[str, Any]]:
         """Answer one JSON-RPC message. Notifications get no answer."""

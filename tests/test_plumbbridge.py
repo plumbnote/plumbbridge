@@ -6,6 +6,7 @@ import os
 import subprocess
 import sys
 import threading
+import time
 import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -14,8 +15,8 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
 from plumbbridge import __version__  # noqa: E402
-from plumbbridge.__main__ import main  # noqa: E402
-from plumbbridge.openapi import SpecError, build, load, resolve, select  # noqa: E402
+from plumbbridge.__main__ import _headers, main  # noqa: E402
+from plumbbridge.openapi import Operation, SpecError, build, load, resolve, select  # noqa: E402
 from plumbbridge.server import Bridge, check  # noqa: E402
 
 FIXTURE = str(ROOT / "demo" / "fixture.json")
@@ -251,6 +252,63 @@ class BridgeTests(unittest.TestCase):
         answers = [json.loads(line) for line in stdout.getvalue().splitlines()]
         self.assertEqual([a.get("id") for a in answers], [None, None, 9])
         self.assertEqual([a["error"]["code"] for a in answers[:2]], [-32700, -32603])
+
+
+class ReviewRegressionTests(unittest.TestCase):
+    def test_path_that_would_change_the_host_is_skipped(self):
+        operations, skipped = build(spec_with({".attacker.test/x": {"get": {"operationId": "a"}},
+                                               ":8081/steal": {"get": {"operationId": "b"}},
+                                               "/ok": {"get": {"operationId": "ok"}}}))
+        self.assertEqual([op.name for op in operations], ["ok"])
+        self.assertEqual(len(skipped), 2)
+        self.assertIn('.attacker.test/x: path must start with "/"', skipped[0])
+
+    def test_call_refuses_a_url_outside_the_base_url(self):
+        schema = {"type": "object", "properties": {}}
+        for path in (".attacker.test/x", ":1/steal", "@attacker.test/x"):
+            bridge = Bridge([Operation("x", "get", path, "", schema)], "http://127.0.0.1:9", {"Authorization": "S3CRET"})
+            result = bridge.call(bridge.operations["x"], {})
+            self.assertTrue(result["isError"])
+            self.assertIn("Rejected before any request was sent", result["content"][0]["text"], path)
+
+    def test_header_value_never_reaches_a_tool_result_or_an_error_message(self):
+        os.environ["PLUMBBRIDGE_TEST_H"] = "Bearer S3CRET\r\n"
+        self.addCleanup(os.environ.pop, "PLUMBBRIDGE_TEST_H", None)
+        self.assertEqual(_headers(["Authorization=PLUMBBRIDGE_TEST_H"]), {"Authorization": "Bearer S3CRET"})
+        for bad in ("Bearer S3\nCRET", "Bearer S3CRET\n\n", "S3CRET\rX"):
+            os.environ["PLUMBBRIDGE_TEST_H"] = bad
+            with self.assertRaises(SpecError) as caught:
+                _headers(["Authorization=PLUMBBRIDGE_TEST_H"])
+            self.assertNotIn("S3", str(caught.exception))
+            self.assertIn("PLUMBBRIDGE_TEST_H", str(caught.exception))
+        os.environ["PLUMBBRIDGE_TEST_H"] = "fine"
+        with self.assertRaisesRegex(SpecError, "header name"):
+            _headers(["Bad\nName=PLUMBBRIDGE_TEST_H"])
+        # defence in depth: even if a bad value got in, the request layer's error text is not passed on
+        operations, _ = build(spec_with({"/ok": {"get": {"operationId": "ok"}}}))
+        bridge = Bridge(operations, "http://127.0.0.1:9", {"Authorization": "Bearer S3CRET\n"}, timeout=2)
+        result = bridge.call(bridge.operations["ok"], {})
+        self.assertTrue(result["isError"])
+        self.assertNotIn("S3CRET", result["content"][0]["text"])
+
+    def test_deep_and_exponential_references_are_skipped_quickly(self):
+        chain = {"n%d" % i: {"$ref": "#/components/schemas/n%d" % (i + 1)} for i in range(3000)}
+        chain["n3000"] = {"type": "string"}
+        wide = {"w%d" % i: {"properties": {"a": {"$ref": "#/components/schemas/w%d" % (i + 1)},
+                                           "b": {"$ref": "#/components/schemas/w%d" % (i + 1)}}} for i in range(40)}
+        wide["w40"] = {"type": "string"}
+
+        def body(name):
+            return {"requestBody": {"content": {"application/json": {"schema": {"$ref": "#/components/schemas/" + name}}}}}
+        started = time.monotonic()
+        operations, skipped = build(spec_with(
+            {"/chain": {"post": body("n0")}, "/wide": {"post": body("w0")},
+             "/small": {"post": dict(body("w37"), operationId="small")}},
+            components={"schemas": dict(chain, **wide)}))
+        self.assertLess(time.monotonic() - started, 5)
+        self.assertEqual([op.name for op in operations], ["small"])
+        self.assertIn("POST /chain: references are nested too deeply", skipped[0])
+        self.assertIn("POST /wide: schema is too large", skipped[1])
 
 
 class CliTests(unittest.TestCase):
