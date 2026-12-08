@@ -1,0 +1,5 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Report a vulnerability
+    url: https://github.com/plumbnote/plumbbridge/security/advisories/new
+    about: Private report. Please do not open a public issue for an unfixed vulnerability.
