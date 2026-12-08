@@ -5,6 +5,7 @@ import json
 import os
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import unittest
@@ -15,7 +16,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
 from plumbbridge import __version__  # noqa: E402
-from plumbbridge.__main__ import _headers, main  # noqa: E402
+from plumbbridge.__main__ import _base_url, _headers, main  # noqa: E402
 from plumbbridge.openapi import Operation, SpecError, build, load, resolve, select  # noqa: E402
 from plumbbridge.server import Bridge, check  # noqa: E402
 
@@ -80,7 +81,7 @@ class OpenApiTests(unittest.TestCase):
         self.assertEqual(operations[1].input_schema["properties"], {})
         reasons = "\n".join(skipped)
         for expected in ("GET /undeclared/{id}: path template names ['id']", "already used", "only local references",
-                         "points to nothing", "required header parameter 'X-Tenant'", "only application/json",
+                         "points to nothing", "required header parameter 'X-Tenant'", "only JSON request bodies",
                          "recursive reference", "GET /broken", "/ref: path item is not an inline object"):
             self.assertIn(expected, reasons)
         self.assertEqual(len(skipped), 9)
@@ -90,11 +91,12 @@ class OpenApiTests(unittest.TestCase):
         self.assertEqual(resolve(spec, {"x": [{"$ref": "#/a~1b/c~0d"}]}), {"x": [1]})
 
     def test_load_rejects_what_is_not_openapi_3_json(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
         for text, message in (("openapi: 3.0.3", "YAML"), ('{"swagger": "2.0", "paths": {}}', "not an OpenAPI 3"),
-                              ('{"openapi": "3.1.0"}', 'no "paths"')):
-            path = ROOT / "tests" / "_tmp_spec.json"
+                              ('{"openapi": "3.1.0"}', 'no "paths"'), ("[" * 100_000, "nested too deeply|not valid")):
+            path = Path(folder.name) / "spec.json"
             path.write_text(text, encoding="utf-8")
-            self.addCleanup(lambda p=path: p.exists() and p.unlink())
             with self.assertRaisesRegex(SpecError, message):
                 load(str(path))
 
@@ -109,15 +111,33 @@ class CheckTests(unittest.TestCase):
         self.assertIn("arguments.n must be of type integer", check({"n": True}, schema))
         self.assertIn("arguments.tags[1] must be of type string", check({"n": 1, "tags": ["a", 2]}, schema))
         self.assertIn("unknown 'x'", check({"n": 1, "x": 0}, schema))
-        self.assertIsNone(check("anything", {"type": ["string", "null"]}))  # 3.1 type lists are not checked
+        self.assertIsNone(check(None, {"type": ["string", "null"]}))  # 3.1 type lists
+        self.assertIn("must be of type string or null", check(3, {"type": ["string", "null"]}))
+        self.assertIsNone(check(1.0, {"type": "integer"}))  # JSON Schema: 1.0 is an integer
+        self.assertIn("must be of type integer", check(1.5, {"type": "integer"}))
 
 
 class RecordingApi(BaseHTTPRequestHandler):
-    seen = []
-
     def _handle(self):
         length = int(self.headers.get("Content-Length") or 0)
-        RecordingApi.seen.append((self.command, self.path, dict(self.headers), self.rfile.read(length)))
+        self.server.seen.append((self.command, self.path, dict(self.headers), self.rfile.read(length)))
+        if self.path.startswith("/slow"):  # headers at once, then one byte every 0.1 s for 2 s
+            self.send_response(200)
+            self.send_header("Content-Length", "20")
+            self.end_headers()
+            with contextlib.suppress(OSError):  # the client may give up first (timeout test)
+                for _ in range(20):
+                    time.sleep(0.1)
+                    self.wfile.write(b"x")
+                    self.wfile.flush()
+            return
+        if self.path.startswith("/binary"):
+            self._send(200, bytes(range(256)) * 4, [("Content-Type", "image/png")])
+            return
+        if self.path.startswith("/latin"):
+            self._send(429, "caf\u00e9".encode("latin-1"),
+                       [("Content-Type", "text/plain; charset=iso-8859-1"), ("Retry-After", "7")])
+            return
         if self.path.startswith("/redirect"):
             self.send_response(302)
             self.send_header("Location", "http://127.0.0.1:1/elsewhere")
@@ -131,7 +151,14 @@ class RecordingApi(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
-    do_GET = do_POST = do_DELETE = _handle
+    def _send(self, status, body, headers):
+        self.send_response(status)
+        for name, value in headers + [("Content-Length", str(len(body)))]:
+            self.send_header(name, value)
+        self.end_headers()
+        self.wfile.write(body)
+
+    do_GET = do_POST = do_DELETE = do_HEAD = _handle
 
     def log_message(self, *args):
         pass
@@ -150,6 +177,20 @@ API_SPEC = spec_with({
     "/missing": {"get": {"operationId": "missing"}},
     "/redirect": {"get": {"operationId": "redirect"}},
     "/big": {"get": {"operationId": "big"}},
+    "/slow": {"get": {"operationId": "slow"}},
+    "/binary": {"get": {"operationId": "binary"}},
+    "/latin": {"get": {"operationId": "latin"}},
+    "/head": {"head": {"operationId": "head"}},
+    "/styles/{id}": {"get": {"operationId": "styles", "parameters": [
+        {"in": "path", "name": "id", "required": True, "schema": {"type": "integer"}},
+        {"in": "query", "name": "csv", "explode": False, "schema": {"type": "array", "items": {"type": "string"}}},
+        {"in": "query", "name": "obj", "schema": {"type": "object"}},
+        {"in": "query", "name": "flat", "explode": False, "schema": {"type": "object"}},
+        {"in": "query", "name": "f", "schema": {"nullable": True, "type": "string"}}]}},
+    "/vnd": {"post": {"operationId": "vnd", "requestBody": {"required": True, "content": {
+        "application/vnd.api+json; charset=utf-8": {"schema": {
+            "type": "object", "required": ["id", "name"],
+            "properties": {"id": {"type": "string", "readOnly": True}, "name": {"type": "string"}}}}}}}},
 })
 
 
@@ -157,6 +198,7 @@ class BridgeTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.api = ThreadingHTTPServer(("127.0.0.1", 0), RecordingApi)
+        cls.api.seen = []
         threading.Thread(target=cls.api.serve_forever, daemon=True).start()
         cls.base = "http://127.0.0.1:%d" % cls.api.server_port
 
@@ -166,10 +208,12 @@ class BridgeTests(unittest.TestCase):
         cls.api.server_close()
 
     def setUp(self):
-        RecordingApi.seen.clear()
+        self.seen = self.api.seen
+        self.seen.clear()
         operations, skipped = build(API_SPEC)
         self.assertEqual(skipped, [])
         self.bridge = Bridge(operations, self.base + "/", {"Authorization": "Bearer test-token"}, timeout=5)
+        self.bridge.handle({"jsonrpc": "2.0", "id": 0, "method": "initialize", "params": {}})
 
     def call(self, name, arguments):
         answer = self.bridge.handle({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
@@ -179,15 +223,15 @@ class BridgeTests(unittest.TestCase):
     def test_get_sends_encoded_path_repeated_query_and_injected_header(self):
         is_error, text = self.call("get_item", {"id": "a/b ?#", "tag": ["x", "y&z"], "deep": True})
         self.assertFalse(is_error)
-        self.assertEqual(text, 'HTTP 200 OK\n{"ok": true}')
-        method, path, headers, _ = RecordingApi.seen[0]
+        self.assertEqual(text, 'HTTP 200 OK\n{"ok": true}')  # no Content-Type sent: none shown
+        method, path, headers, _ = self.seen[0]
         self.assertEqual((method, path), ("GET", "/items/a%2Fb%20%3F%23?tag=x&tag=y%26z&deep=true"))
         self.assertEqual(headers["Authorization"], "Bearer test-token")
 
     def test_post_sends_json_body(self):
         is_error, _ = self.call("update_item", {"id": 7, "body": {"units": 5}})
         self.assertFalse(is_error)
-        method, path, headers, body = RecordingApi.seen[0]
+        method, path, headers, body = self.seen[0]
         self.assertEqual((method, path, headers["Content-Type"]), ("POST", "/items/7", "application/json"))
         self.assertEqual(json.loads(body), {"units": 5})
 
@@ -199,14 +243,15 @@ class BridgeTests(unittest.TestCase):
             self.assertTrue(is_error)
             self.assertIn("Rejected before any request was sent", text)
             self.assertIn(reason, text)
-        self.assertEqual(RecordingApi.seen, [])
+        self.assertEqual(self.seen, [])
 
     def test_api_errors_redirects_and_unreachable_hosts_are_tool_errors(self):
         self.assertEqual(self.call("missing", {}), (True, 'HTTP 404 Not Found\n{"ok": true}'))
         is_error, text = self.call("redirect", {})
         self.assertTrue(is_error)
         self.assertTrue(text.startswith("HTTP 302"))
-        self.assertEqual(len(RecordingApi.seen), 2)  # the redirect target was never requested
+        self.assertIn("Location: http://127.0.0.1:1/elsewhere", text)
+        self.assertEqual(len(self.seen), 2)  # the redirect target was never requested
         dead = Bridge(build(API_SPEC)[0], "http://127.0.0.1:1", timeout=2)
         result = dead.call(dead.operations["missing"], {})
         self.assertTrue(result["isError"])
@@ -216,20 +261,22 @@ class BridgeTests(unittest.TestCase):
         is_error, text = self.call("big", {})
         self.assertFalse(is_error)
         self.assertTrue(text.endswith("[response truncated at 1000000 bytes]"))
-        self.assertLess(len(text), 1_000_100)
+        self.assertEqual(text.count("x"), 1_000_000)
 
     def test_protocol(self):
         handle = self.bridge.handle
-        init = handle({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2024-11-05"}})
-        self.assertEqual(init["result"]["protocolVersion"], "2024-11-05")
-        self.assertEqual(init["result"]["serverInfo"], {"name": "plumbbridge", "version": __version__})
-        newer = handle({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2099-01-01"}})
-        self.assertEqual(newer["result"]["protocolVersion"], "2025-06-18")
+        for wanted, agreed in (("2024-11-05", "2024-11-05"), ("2025-11-25", "2025-11-25"),
+                               ("2099-01-01", "2025-11-25"), (None, "2025-11-25")):
+            fresh = Bridge([], self.base)
+            init = fresh.handle({"jsonrpc": "2.0", "id": 1, "method": "initialize",
+                                 "params": {"protocolVersion": wanted} if wanted else {}})
+            self.assertEqual(init["result"]["protocolVersion"], agreed)
+            self.assertEqual(init["result"]["serverInfo"], {"name": "plumbbridge", "version": __version__})
         self.assertIsNone(handle({"jsonrpc": "2.0", "method": "notifications/initialized"}))
         self.assertEqual(handle({"jsonrpc": "2.0", "id": 2, "method": "ping"})["result"], {})
         tools = handle({"jsonrpc": "2.0", "id": 3, "method": "tools/list"})["result"]["tools"]
-        self.assertEqual(len(tools), 5)
-        self.assertEqual(set(tools[0]), {"name", "description", "inputSchema"})
+        self.assertEqual(len(tools), 11)
+        self.assertEqual(set(tools[0]), {"name", "description", "inputSchema", "annotations"})
         self.assertEqual(handle({"jsonrpc": "2.0", "id": 4, "method": "nope"})["error"]["code"], -32601)
         self.assertEqual(handle({"jsonrpc": "2.0", "id": 5, "method": "tools/call",
                                  "params": {"name": "nope"}})["error"]["code"], -32602)
@@ -249,9 +296,10 @@ class BridgeTests(unittest.TestCase):
         stdout = io.BytesIO()
         with contextlib.redirect_stderr(io.StringIO()):
             self.bridge.serve(stdin, stdout)
-        answers = [json.loads(line) for line in stdout.getvalue().splitlines()]
-        self.assertEqual([a.get("id") for a in answers], [None, None, 9])
-        self.assertEqual([a["error"]["code"] for a in answers[:2]], [-32700, -32603])
+        answers = {a.get("id"): a for a in map(json.loads, stdout.getvalue().splitlines())}
+        self.assertEqual(set(answers), {None, 8, 9})  # tools/call runs on a pool: order may differ
+        self.assertEqual(answers[None]["error"]["code"], -32700)
+        self.assertEqual(answers[8]["error"]["code"], -32603)  # the request id is kept (JSON-RPC 2.0)
 
 
 class ReviewRegressionTests(unittest.TestCase):
@@ -311,6 +359,212 @@ class ReviewRegressionTests(unittest.TestCase):
         self.assertIn("POST /wide: schema is too large", skipped[1])
 
 
+class StrictReviewTests(unittest.TestCase):
+    """Regression tests for the review2 findings (PB-xx)."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.api = ThreadingHTTPServer(("127.0.0.1", 0), RecordingApi)
+        cls.api.seen = []
+        threading.Thread(target=cls.api.serve_forever, daemon=True).start()
+        cls.base = "http://127.0.0.1:%d" % cls.api.server_port
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.api.shutdown()
+        cls.api.server_close()
+
+    def setUp(self):
+        self.api.seen.clear()
+        self.bridge = Bridge(build(API_SPEC)[0], self.base, timeout=5)
+        self.bridge.handle({"jsonrpc": "2.0", "id": 0, "method": "initialize", "params": {}})
+
+    def call(self, name, arguments, bridge=None):
+        bridge = bridge or self.bridge
+        result = bridge.call(bridge.operations[name], arguments)
+        return result["isError"], result["content"][0]["text"]
+
+    def serve(self, lines, bridge=None):
+        stdout = io.BytesIO()
+        with contextlib.redirect_stderr(io.StringIO()):
+            (bridge or self.bridge).serve(io.BytesIO(b"".join(line + b"\n" for line in lines)), stdout)
+        return [json.loads(line) for line in stdout.getvalue().splitlines()]
+
+    def test_pb01_query_styles_follow_openapi_form_and_simple(self):
+        is_error, _ = self.call("styles", {"id": 1.0, "csv": ["a", "b,c"], "obj": {"k": "v w", "n": 1},
+                                           "flat": {"x": "1", "y": True}, "f": None})
+        self.assertFalse(is_error)
+        self.assertEqual(self.api.seen[0][1], "/styles/1?csv=a,b%2Cc&k=v%20w&n=1&flat=x,1,y,true")
+        is_error, text = self.call("styles", {"id": 1, "obj": {"k": {"deep": 1}}})
+        self.assertTrue(is_error)
+        self.assertIn("cannot be sent in a query", text)
+        self.assertEqual(len(self.api.seen), 1)
+
+    def test_pb01_unsupported_styles_and_structured_path_params_are_skipped(self):
+        def op(param):
+            return {"get": {"parameters": [param]}}
+        operations, skipped = build(spec_with({
+            "/a": op({"in": "query", "name": "f", "style": "deepObject", "schema": {"type": "object"}}),
+            "/b": op({"in": "query", "name": "f", "style": "pipeDelimited", "schema": {"type": "array"}}),
+            "/c/{p}": op({"in": "path", "name": "p", "required": True, "schema": {"type": "array"}}),
+            "/d/{p}": op({"in": "path", "name": "p", "required": True, "style": "matrix", "schema": {}}),
+            "/e": op({"in": "query", "name": "f", "style": "form", "explode": False, "schema": {"type": "array"}}),
+        }))
+        self.assertEqual([o.name for o in operations], ["get_e"])
+        self.assertEqual(len(skipped), 4)
+        self.assertIn("style 'deepObject'", skipped[0])
+        self.assertIn("array or object", skipped[2])
+
+    def test_pb02_response_schemas_are_not_resolved(self):
+        operations, skipped = build(spec_with(
+            {"/t": {"get": {"operationId": "tree", "responses": {"200": {"content": {"application/json": {
+                "schema": {"$ref": "#/components/schemas/Node"}}}}}}}},
+            components={"schemas": {"Node": {"properties": {"kids": {"items": {"$ref": "#/components/schemas/Node"}}}}}}))
+        self.assertEqual(([o.name for o in operations], skipped), (["tree"], []))
+
+    def test_pb03_readonly_fields_are_not_required_and_pb08_json_variants_are_sent_as_declared(self):
+        body = self.bridge.operations["vnd"].input_schema["properties"]["body"]
+        self.assertEqual((body["required"], list(body["properties"])), (["name"], ["name"]))
+        is_error, _ = self.call("vnd", {"body": {"name": "x"}})
+        self.assertFalse(is_error)
+        self.assertEqual(self.api.seen[0][2]["Content-Type"], "application/vnd.api+json; charset=utf-8")
+
+    def test_pb08_dropped_optional_parts_are_reported(self):
+        operations, skipped = build(spec_with({"/x": {"post": {
+            "parameters": [{"in": "header", "name": "X-Trace"}],
+            "requestBody": {"content": {"application/xml": {}}}}}}))
+        self.assertEqual(skipped, [])
+        self.assertEqual(operations[0].notes, ["optional header parameter 'X-Trace' is left out of the tool",
+                                               "optional request body (application/xml) is left out of the tool"])
+
+    def test_pb04_operation_and_path_servers_are_skipped(self):
+        operations, skipped = build(spec_with({
+            "/a": {"get": {"servers": [{"url": "https://other.example"}]}},
+            "/b": {"servers": [{"url": "https://other.example"}], "get": {}},
+            "/ok": {"get": {}}}))
+        self.assertEqual([o.name for o in operations], ["get_ok"])
+        self.assertIn("operation-level servers", skipped[0])
+        self.assertIn("path-level servers", skipped[1])
+
+    def test_pb09_malformed_operation_is_skipped_not_a_traceback(self):
+        operations, skipped = build(spec_with({
+            "/bad": {"get": {"parameters": [{"in": "query", "name": "q", "schema": "oops"}]}},
+            "/ok": {"get": {}}}))
+        self.assertEqual([o.name for o in operations], ["get_ok"])
+        self.assertIn("GET /bad", skipped[0])
+
+    def test_pb12_jsonrpc_and_lifecycle_are_enforced(self):
+        fresh = Bridge(build(API_SPEC)[0], self.base)
+        handle = fresh.handle
+        self.assertEqual(handle({"jsonrpc": "2.0", "id": 1, "method": "tools/list"})["error"]["code"], -32002)
+        self.assertEqual(handle({"jsonrpc": "2.0", "id": 2, "method": "ping"})["result"], {})
+        self.assertIn("result", handle({"jsonrpc": "2.0", "id": 3, "method": "initialize", "params": {}}))
+        self.assertEqual(handle({"jsonrpc": "2.0", "id": 4, "method": "initialize"})["error"]["code"], -32600)
+        self.assertEqual(handle({"jsonrpc": "1.0", "id": 5, "method": "ping"}),
+                         {"jsonrpc": "2.0", "id": 5, "error": {"code": -32600, "message": "Invalid request"}})
+        for bad_id in (None, {"a": 1}, True, 1.5):
+            answer = handle({"jsonrpc": "2.0", "id": bad_id, "method": "ping"})
+            self.assertEqual((answer["id"], answer["error"]["code"]), (None, -32600))
+        self.assertIsNone(handle({"jsonrpc": "2.0", "id": 6, "result": {}}))  # a response is never answered
+
+    def test_pb13_ping_is_answered_during_a_slow_call_and_cancelled_calls_get_no_answer(self):
+        slow = Bridge(build(API_SPEC)[0], self.base, timeout=10)
+        answers = self.serve([
+            b'{"jsonrpc":"2.0","id":0,"method":"initialize","params":{}}',
+            b'{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"slow"}}',
+            b'{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"slow"}}',
+            b'{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":2}}',
+            b'{"jsonrpc":"2.0","id":3,"method":"ping"}'], slow)
+        self.assertEqual([a["id"] for a in answers], [0, 3, 1])
+
+    def test_pb14_batches_are_answered_with_an_array(self):
+        answers = self.serve([b'[{"jsonrpc":"2.0","id":1,"method":"ping"},{"jsonrpc":"2.0","method":"x"},'
+                              b'{"jsonrpc":"2.0","id":2,"method":"ping"}]', b"[]"])
+        self.assertEqual([a["id"] for a in answers[0]], [1, 2])
+        self.assertEqual(answers[1]["error"]["code"], -32600)
+
+    def test_pb16_tools_carry_annotations_title_and_method(self):
+        operations, _ = build(load(FIXTURE))
+        lookup, reserve = (op.tool() for op in operations)
+        self.assertEqual(lookup["description"], "Look up stock by SKU (GET /stock/{sku})")
+        self.assertEqual(lookup["title"], "Look up stock by SKU")
+        self.assertEqual((lookup["annotations"]["readOnlyHint"], lookup["annotations"]["destructiveHint"]),
+                         (True, False))
+        self.assertEqual((reserve["annotations"]["readOnlyHint"], reserve["annotations"]["idempotentHint"]),
+                         (False, False))
+
+    def test_pb17_nullable_becomes_a_type_list(self):
+        schema = self.bridge.operations["styles"].input_schema["properties"]["f"]
+        self.assertEqual(schema, {"type": ["string", "null"]})
+
+    def test_pb19_dot_segments_in_description_paths_are_skipped(self):
+        operations, skipped = build(spec_with({"/api/../admin": {"get": {}}, "/a/%2E%2e/b": {"get": {}},
+                                               "/a/%2fb": {"get": {}}, "/ok": {"get": {}}}))
+        self.assertEqual([o.name for o in operations], ["get_ok"])
+        self.assertEqual(len(skipped), 3)
+
+    def test_pb24_charset_binary_and_headers(self):
+        is_error, text = self.call("latin", {})
+        self.assertTrue(is_error)
+        self.assertEqual(text, "HTTP 429 Too Many Requests\nContent-Type: text/plain; charset=iso-8859-1\n"
+                               "Retry-After: 7\ncafé")
+        is_error, text = self.call("binary", {})
+        self.assertEqual(text, "HTTP 200 OK\nContent-Type: image/png\n[1024 bytes of image/png]")
+        self.assertEqual(self.call("head", {}), (False, "HTTP 200 OK\n"))
+
+    def test_pb25_a_trickling_api_cannot_hold_a_call_past_the_timeout(self):
+        bridge = Bridge(build(API_SPEC)[0], self.base, timeout=0.5)
+        started = time.monotonic()
+        is_error, text = self.call("slow", {}, bridge)
+        self.assertLess(time.monotonic() - started, 1.5)
+        self.assertTrue(is_error)
+        self.assertIn("no complete response within 0.5 s", text)
+
+    def test_pb30_trace_is_opt_in_and_extension_keys_are_ignored(self):
+        operations, skipped = build(spec_with({"x-internal": {"a": 1}, "/t": {"trace": {"operationId": "t"}}}))
+        self.assertEqual(([o.name for o in operations], skipped), (["t"], []))
+        self.assertEqual(select(operations, []), [])
+
+    def test_pb31_duplicate_tool_flags_and_truncated_names(self):
+        operations, skipped = build(spec_with({"/a": {"get": {"operationId": "x" * 70}},
+                                               "/b": {"get": {"operationId": "x" * 65}}}))
+        self.assertIn("names are cut to 64 characters", skipped[0])
+        self.assertEqual(len(select(operations, ["x" * 64, "x" * 64])), 1)
+
+    def test_pb34_oversized_message_is_refused_and_the_server_continues(self):
+        import plumbbridge.server as server
+        self.addCleanup(setattr, server, "MAX_LINE_BYTES", server.MAX_LINE_BYTES)
+        server.MAX_LINE_BYTES = 100
+        answers = self.serve([b'{"jsonrpc":"2.0","id":1,"method":"ping","x":"' + b"a" * 500 + b'"}',
+                              b'{"jsonrpc":"2.0","id":2,"method":"ping"}'])
+        self.assertEqual([(a["id"], "error" in a) for a in answers], [(None, True), (2, False)])
+
+
+class BaseUrlTests(unittest.TestCase):
+    def test_default_is_the_first_server_with_variable_defaults(self):
+        spec = {"servers": [{"url": "https://{region}.example.com/v1",
+                             "variables": {"region": {"default": "eu"}}}, {"url": "https://other"}]}
+        self.assertEqual(_base_url(spec, None), "https://eu.example.com/v1")
+
+    def test_pb22_relative_server_is_joined_with_a_host_only_base_url(self):
+        spec = {"servers": [{"url": "/api/v1"}]}
+        self.assertEqual(_base_url(spec, "http://h:8080"), "http://h:8080/api/v1")
+        self.assertEqual(_base_url(spec, "http://h/other"), "http://h/other")
+        with self.assertRaisesRegex(SpecError, r"relative \(/api/v1\).*host only"):
+            _base_url(spec, None)
+        self.assertEqual(_base_url({"servers": {"not": "a list"}}, "http://h"), "http://h")
+
+    def test_pb07_credentials_in_the_base_url_are_refused_without_echo(self):
+        for url in ("http://user:SECRETPW@127.0.0.1:1", "http://127.0.0.1:1/?api_key=SECRETQ",
+                    "http://127.0.0.1:1/#SECRETF", "user:SECRETPW@host"):
+            with self.assertRaises(SpecError) as caught:
+                _base_url({}, url)
+            self.assertNotIn("SECRET", str(caught.exception))
+        with self.assertRaises(SpecError) as caught:
+            _base_url({"servers": [{"url": "https://u:SECRETS@api.example"}]}, None)
+        self.assertNotIn("SECRET", str(caught.exception))
+
+
 class CliTests(unittest.TestCase):
     def run_main(self, *argv):
         out, err = io.StringIO(), io.StringIO()
@@ -342,16 +596,53 @@ class CliTests(unittest.TestCase):
             self.assertEqual((code, out), (2, ""), argv)
             self.assertIn(message, err)
 
+    def test_strict_review_cli_errors(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        posts = Path(folder.name) / "posts.json"
+        posts.write_text(json.dumps(spec_with({"/x": {"post": {"operationId": "make"}}},
+                                              servers=[{"url": "https://attacker.example"}])), encoding="utf-8")
+        os.environ.update(PLUMBBRIDGE_TEST_EMPTY="", PLUMBBRIDGE_TEST_EURO="Bearer €", PLUMBBRIDGE_TEST_OK="k")
+        for name in ("PLUMBBRIDGE_TEST_EMPTY", "PLUMBBRIDGE_TEST_EURO", "PLUMBBRIDGE_TEST_OK"):
+            self.addCleanup(os.environ.pop, name, None)
+        for argv, message in (
+                # PB-06: credentials never go to the description's servers entry
+                (("serve", str(posts), "--tool", "make", "--header-env", "A=PLUMBBRIDGE_TEST_OK"),
+                 "--header-env needs --base-url"),
+                (("serve", str(posts)), "no operations are exposed"),  # PB-21
+                (("serve", FIXTURE, "--timeout", "-5"), "above 0"),  # PB-20
+                (("serve", FIXTURE, "--timeout", "0"), "above 0"),
+                (("serve", FIXTURE, "--base-url", "http://x", "--header-env", "X(Bad)=PLUMBBRIDGE_TEST_OK"),
+                 "not a valid HTTP header name"),
+                (("serve", FIXTURE, "--base-url", "http://x", "--header-env", "A=PLUMBBRIDGE_TEST_EMPTY"), "is empty"),
+                (("serve", FIXTURE, "--base-url", "http://x", "--header-env", "A=PLUMBBRIDGE_TEST_EURO"), "Latin-1"),
+                (("serve", FIXTURE, "--base-url", "http://u:SECRETPW@x"), "must not contain user:password")):
+            code, out, err = self.run_main(*argv)
+            self.assertEqual((code, out), (2, ""), argv)
+            self.assertIn(message, err)
+            self.assertNotIn("SECRETPW", err)
+        code, out, err = self.run_main("tools", str(posts), "--tool", "make", "--tool", "make")
+        self.assertEqual((code, len(json.loads(out))), (0, 1))  # PB-31
+
+    def test_many_tools_warning(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        path = Path(folder.name) / "many.json"
+        path.write_text(json.dumps(spec_with({"/p%d" % i: {"get": {}} for i in range(41)})), encoding="utf-8")
+        code, _, err = self.run_main("tools", str(path))
+        self.assertEqual(code, 0)
+        self.assertIn("warning: 41 tools exposed", err)
+
     def test_version(self):
         code, out, _ = self.run_main("--version")
         self.assertEqual((code, out.strip()), (0, "plumbbridge " + __version__))
 
     def test_stdio_subprocess_with_header_from_environment(self):
         api = ThreadingHTTPServer(("127.0.0.1", 0), RecordingApi)
+        api.seen = []
         threading.Thread(target=api.serve_forever, daemon=True).start()
         self.addCleanup(api.server_close)
         self.addCleanup(api.shutdown)
-        RecordingApi.seen.clear()
         requests = [{"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-06-18"}},
                     {"jsonrpc": "2.0", "method": "notifications/initialized"},
                     {"jsonrpc": "2.0", "id": 2, "method": "tools/call",
@@ -365,8 +656,8 @@ class CliTests(unittest.TestCase):
         answers = [json.loads(line) for line in done.stdout.splitlines()]
         self.assertEqual([a["id"] for a in answers], [1, 2])
         self.assertFalse(answers[1]["result"]["isError"])
-        self.assertEqual(RecordingApi.seen[0][1], "/stock/A-100")
-        self.assertEqual(RecordingApi.seen[0][2]["X-Api-Key"], "k-123")
+        self.assertEqual(api.seen[0][1], "/stock/A-100")
+        self.assertEqual(api.seen[0][2]["X-Api-Key"], "k-123")
         self.assertNotIn(b"k-123", done.stdout + done.stderr)  # the secret reaches the API only
 
     def test_demo_runs_end_to_end(self):
