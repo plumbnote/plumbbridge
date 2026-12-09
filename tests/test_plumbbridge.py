@@ -622,7 +622,9 @@ class PassOneAuditTests(unittest.TestCase):
     def test_deeply_nested_messages_do_not_end_the_server(self):
         answers = self.serve([b"[" * 100_000 + b"]" * 100_000, b"[" * 900 + b"]" * 900, b"[[1]]",
                               b'{"jsonrpc":"2.0","id":9,"method":"ping"}'])
-        self.assertEqual(answers[0]["error"]["code"], -32700)
+        # before 3.14 the parser gives up (-32700); 3.14 parses it, and the nested batch is refused (-32600)
+        first = answers[0][0] if isinstance(answers[0], list) else answers[0]
+        self.assertIn(first["error"]["code"], (-32700, -32600))
         self.assertEqual(answers[1][0]["error"]["code"], -32600)  # a nested array is not a deeper batch
         self.assertEqual(answers[2][0]["error"]["code"], -32600)
         self.assertEqual(answers[3]["id"], 9)
