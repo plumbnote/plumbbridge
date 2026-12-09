@@ -1,6 +1,7 @@
 """A local MCP server (stdio) that answers tools/list and tools/call for the selected operations."""
 from __future__ import annotations
 
+import http.client
 import json
 import sys
 import threading
@@ -18,6 +19,7 @@ PROTOCOL_VERSIONS = ("2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05")  # 
 MAX_RESPONSE_BYTES = 1_000_000
 MAX_LINE_BYTES = 10_000_000  # one JSON-RPC message; a larger line is refused, not read into memory
 WORKERS = 4  # tools/call requests in flight at once; ping and the rest are answered meanwhile
+MAX_PENDING = 16  # tool calls running or queued; beyond this a call is refused, so memory and shutdown stay bounded
 _TYPES = {"string": str, "integer": int, "number": (int, float), "boolean": bool, "array": list, "object": dict,
           "null": type(None)}
 _TEXT_TYPES = ("application/json", "application/xml", "application/javascript", "application/x-www-form-urlencoded",
@@ -148,8 +150,10 @@ class Bridge:
                 if pairs is None:
                     problem = f"arguments.{name} contains nested arrays, objects or nulls, which cannot be sent in a query"
                 else:
-                    # a value already joined with literal commas (explode: false) is not quoted again
-                    query += [quote(k, safe="") + "=" + (v if name in op.unexploded and k == name else quote(v, safe=""))
+                    # an array or object already joined with literal commas (explode: false) is not quoted again;
+                    # a plain value always is, or "a&admin=1" would add a parameter the schema does not have
+                    joined = name in op.unexploded and isinstance(value, (list, dict))
+                    query += [quote(k, safe="") + "=" + (v if joined and k == name else quote(v, safe=""))
                               for k, v in pairs]
         if problem:
             return _result(f"Rejected before any request was sent: {problem}", True)
@@ -176,6 +180,8 @@ class Bridge:
                                        response.reason, response, deadline), is_error)
         except TimeoutError:
             return _result(f"{where} failed: no complete response within {self.timeout:g} s", True)
+        except http.client.HTTPException as exc:  # not OSError: a malformed status line, headers or chunks
+            return _result(f"{where} failed: the API sent an invalid HTTP response ({type(exc).__name__})", True)
         except OSError as exc:  # URLError and timeouts
             return _result(f"{where} failed: {getattr(exc, 'reason', exc)}", True)
         except ValueError:
@@ -226,8 +232,12 @@ class Bridge:
     def _answer(self, message: Any) -> Any:
         """handle(), plus batches (2025-03-26) and an internal error that keeps the request id."""
         if isinstance(message, list):
-            answers = [a for a in (self._answer(m) for m in message) if a is not None]
+            # one level only: a nested array is an invalid request, not a deeper batch (no recursion)
+            answers = [a for a in (self._one(m) for m in message) if a is not None]
             return (answers or None) if message else _error(None, -32600, "Invalid request")
+        return self._one(message)
+
+    def _one(self, message: Any) -> Any:
         try:
             return self.handle(message)
         except Exception as exc:  # one bad message or schema must not end the agent's session
@@ -243,7 +253,8 @@ class Bridge:
         tools/call runs on a small pool so ping and other requests are answered during a slow API call.
         """
         lock = threading.Lock()
-        cancelled = set()
+        pending = set()  # ids of tool calls running or queued
+        cancelled = set()  # always a subset of pending, so a client cannot grow it without limit
 
         def send(response: Any) -> None:
             if response is not None:
@@ -252,14 +263,16 @@ class Bridge:
                     stdout.flush()
 
         def call(message: Dict[str, Any]) -> None:
-            response = self._answer(message)
+            response = self._answer(message)  # never raises: _one turns exceptions into -32603
             with lock:
+                pending.discard(message["id"])
                 if message["id"] in cancelled:
                     cancelled.discard(message["id"])
                     return  # the client cancelled: no answer
             send(response)
 
-        with ThreadPoolExecutor(WORKERS) as pool:
+        pool = ThreadPoolExecutor(WORKERS)
+        try:
             while True:
                 line = stdin.readline(MAX_LINE_BYTES + 1)
                 if not line:
@@ -273,24 +286,35 @@ class Bridge:
                     continue
                 try:
                     message = json.loads(line.decode("utf-8"))
-                except ValueError:
+                except (ValueError, RecursionError):  # RecursionError: nested too deeply to parse
                     send(_error(None, -32700, "Parse error"))
                     continue
                 if isinstance(message, dict) and message.get("method") == "notifications/cancelled":
                     request_id = (message.get("params") or {}).get("requestId") \
                         if isinstance(message.get("params"), dict) else None
-                    if isinstance(request_id, (str, int)):
-                        with lock:
+                    with lock:
+                        if isinstance(request_id, (str, int)) and request_id in pending:  # unknown/finished: ignored
                             cancelled.add(request_id)
                     continue
                 ident = message.get("id") if isinstance(message, dict) else None
                 if isinstance(message, dict) and message.get("method") == "tools/call" \
                         and isinstance(ident, (str, int)) and not isinstance(ident, bool):
                     with lock:
-                        cancelled.discard(ident)  # a reused id is a new request
-                    pool.submit(call, message)
+                        busy = len(pending) >= MAX_PENDING
+                        if not busy:
+                            pending.add(ident)
+                            cancelled.discard(ident)  # a reused id is a new request
+                    if busy:
+                        send(_error(ident, -32000, f"Too many tool calls in progress (limit {MAX_PENDING}); "
+                                                   "retry when one has been answered"))
+                    else:
+                        pool.submit(call, message)
                 else:
                     send(self._answer(message))
+        except BaseException:
+            pool.shutdown(wait=False, cancel_futures=True)  # Ctrl-C or a closed stdout: queued calls are dropped
+            raise
+        pool.shutdown(wait=True)  # end of input: calls already received are finished and answered
 
 
 def _render(status: int, reason: str, body: Any, deadline: float) -> str:
@@ -306,6 +330,9 @@ def _render(status: int, reason: str, body: Any, deadline: float) -> str:
             break
         raw += chunk
     truncated = len(raw) > MAX_RESPONSE_BYTES
+    if not truncated and getattr(body, "length", None):
+        # the connection closed before Content-Length was reached; read1 returns b"" instead of raising
+        raise http.client.IncompleteRead(raw)
     raw = raw[:MAX_RESPONSE_BYTES]
     headers = body.headers
     kind = headers.get_content_type()

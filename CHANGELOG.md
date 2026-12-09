@@ -18,6 +18,7 @@ Fixes from the strict review (review2):
 - MCP: protocol 2025-11-25 is offered; JSON-RPC batches are answered; `jsonrpc` and id types are checked; client responses are never answered; requests other than `ping` are refused before `initialize`, and a second `initialize` is refused; an internal error keeps the request id. `tools/call` runs on a small pool so `ping` is answered during a slow call, and cancelled calls get no answer. Oversized messages are refused. A closed stdout or Ctrl-C ends the server quietly.
 - Tools carry `title` and `annotations` (`readOnlyHint`, `destructiveHint`, `idempotentHint`, `openWorldHint`), and the description includes the operation's description and its method and path.
 - Tool results include `Content-Type`, `Location` and `Retry-After` when present, decode text with the response charset and summarise binary bodies. `--timeout` also limits the time to read the whole response body.
+- Hardening after a second review: a plain query value with `explode: false` is percent-encoded (before, `a&admin=1` added a parameter); an invalid or cut-short HTTP response is a tool error instead of an internal error or a silently short body; a deeply nested message or batch is a parse or request error instead of ending the server; at most 16 tool calls run or wait at once, and cancellations only track calls in flight.
 - A release workflow builds the wheel and sdist on `v*` tags and attaches them, with `SHA256SUMS.txt`, to a GitHub release. No PyPI publishing.
 
 ## 0.1.0 (not released)

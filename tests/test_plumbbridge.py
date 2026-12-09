@@ -138,6 +138,16 @@ class RecordingApi(BaseHTTPRequestHandler):
             self._send(429, "caf\u00e9".encode("latin-1"),
                        [("Content-Type", "text/plain; charset=iso-8859-1"), ("Retry-After", "7")])
             return
+        if self.path.startswith("/garbage"):  # not HTTP at all
+            self.wfile.write(b"NOT HTTP\r\n\r\n")
+            return
+        if self.path.startswith("/short"):  # promises 100 bytes, sends 3, closes
+            self.send_response(200)
+            self.send_header("Content-Length", "100")
+            self.end_headers()
+            self.wfile.write(b"abc")
+            self.close_connection = True
+            return
         if self.path.startswith("/redirect"):
             self.send_response(302)
             self.send_header("Location", "http://127.0.0.1:1/elsewhere")
@@ -181,12 +191,15 @@ API_SPEC = spec_with({
     "/binary": {"get": {"operationId": "binary"}},
     "/latin": {"get": {"operationId": "latin"}},
     "/head": {"head": {"operationId": "head"}},
+    "/garbage": {"get": {"operationId": "garbage"}},
+    "/short": {"get": {"operationId": "short"}},
     "/styles/{id}": {"get": {"operationId": "styles", "parameters": [
         {"in": "path", "name": "id", "required": True, "schema": {"type": "integer"}},
         {"in": "query", "name": "csv", "explode": False, "schema": {"type": "array", "items": {"type": "string"}}},
         {"in": "query", "name": "obj", "schema": {"type": "object"}},
         {"in": "query", "name": "flat", "explode": False, "schema": {"type": "object"}},
-        {"in": "query", "name": "f", "schema": {"nullable": True, "type": "string"}}]}},
+        {"in": "query", "name": "f", "schema": {"nullable": True, "type": "string"}},
+        {"in": "query", "name": "s", "explode": False, "schema": {"type": "string"}}]}},
     "/vnd": {"post": {"operationId": "vnd", "requestBody": {"required": True, "content": {
         "application/vnd.api+json; charset=utf-8": {"schema": {
             "type": "object", "required": ["id", "name"],
@@ -275,7 +288,7 @@ class BridgeTests(unittest.TestCase):
         self.assertIsNone(handle({"jsonrpc": "2.0", "method": "notifications/initialized"}))
         self.assertEqual(handle({"jsonrpc": "2.0", "id": 2, "method": "ping"})["result"], {})
         tools = handle({"jsonrpc": "2.0", "id": 3, "method": "tools/list"})["result"]["tools"]
-        self.assertEqual(len(tools), 11)
+        self.assertEqual(len(tools), 13)
         self.assertEqual(set(tools[0]), {"name", "description", "inputSchema", "annotations"})
         self.assertEqual(handle({"jsonrpc": "2.0", "id": 4, "method": "nope"})["error"]["code"], -32601)
         self.assertEqual(handle({"jsonrpc": "2.0", "id": 5, "method": "tools/call",
@@ -568,6 +581,67 @@ class StrictReviewTests(unittest.TestCase):
         answers = self.serve([b'{"jsonrpc":"2.0","id":1,"method":"ping","x":"' + b"a" * 500 + b'"}',
                               b'{"jsonrpc":"2.0","id":2,"method":"ping"}'])
         self.assertEqual([(a["id"], "error" in a) for a in answers], [(None, True), (2, False)])
+
+
+class PassOneAuditTests(unittest.TestCase):
+    """Regression tests for the overnight hostile audit of PR #2."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.api = ThreadingHTTPServer(("127.0.0.1", 0), RecordingApi)
+        cls.api.seen = []
+        threading.Thread(target=cls.api.serve_forever, daemon=True).start()
+        cls.base = "http://127.0.0.1:%d" % cls.api.server_port
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.api.shutdown()
+        cls.api.server_close()
+
+    def setUp(self):
+        self.api.seen.clear()
+        self.bridge = Bridge(build(API_SPEC)[0], self.base, timeout=5)
+
+    def serve(self, lines, bridge=None):
+        stdout = io.BytesIO()
+        with contextlib.redirect_stderr(io.StringIO()):
+            (bridge or self.bridge).serve(io.BytesIO(b"".join(line + b"\n" for line in lines)), stdout)
+        return [json.loads(line) for line in stdout.getvalue().splitlines()]
+
+    def test_explode_false_plain_value_cannot_add_query_parameters(self):
+        result = self.bridge.call(self.bridge.operations["styles"], {"id": 1, "s": "a&admin=true#x", "csv": ["p", "q"]})
+        self.assertFalse(result["isError"])
+        self.assertEqual(self.api.seen[0][1], "/styles/1?s=a%26admin%3Dtrue%23x&csv=p,q")
+
+    def test_invalid_or_cut_short_http_responses_are_tool_errors(self):
+        for name, kind in (("garbage", "BadStatusLine"), ("short", "IncompleteRead")):
+            result = self.bridge.call(self.bridge.operations[name], {})
+            self.assertTrue(result["isError"], name)
+            self.assertIn(f"failed: the API sent an invalid HTTP response ({kind})", result["content"][0]["text"])
+
+    def test_deeply_nested_messages_do_not_end_the_server(self):
+        answers = self.serve([b"[" * 100_000 + b"]" * 100_000, b"[" * 900 + b"]" * 900, b"[[1]]",
+                              b'{"jsonrpc":"2.0","id":9,"method":"ping"}'])
+        self.assertEqual(answers[0]["error"]["code"], -32700)
+        self.assertEqual(answers[1][0]["error"]["code"], -32600)  # a nested array is not a deeper batch
+        self.assertEqual(answers[2][0]["error"]["code"], -32600)
+        self.assertEqual(answers[3]["id"], 9)
+
+    def test_tool_calls_beyond_the_limit_are_refused_and_unknown_cancels_ignored(self):
+        import plumbbridge.server as server
+        self.addCleanup(setattr, server, "MAX_PENDING", server.MAX_PENDING)
+        server.MAX_PENDING = 1
+        answers = self.serve([
+            b'{"jsonrpc":"2.0","id":0,"method":"initialize","params":{}}',
+            b'{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":2}}',
+            b'{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"slow"}}',
+            b'{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"slow"}}',
+            b'{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":{"not":"hashable"}}}',
+            b'{"jsonrpc":"2.0","id":3,"method":"ping"}'])
+        by_id = {a["id"]: a for a in answers}
+        self.assertEqual([a["id"] for a in answers], [0, 2, 3, 1])  # end of input still answers the call in flight
+        self.assertEqual(by_id[2]["error"]["code"], -32000)
+        self.assertIn("result", by_id[1])
 
 
 class BaseUrlTests(unittest.TestCase):
