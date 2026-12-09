@@ -12,9 +12,25 @@ requires-python = ">=3.9"
 authors = [{ name = "Plumbnote" }]
 keywords = ["openapi", "model-context-protocol", "tool-calling", "developer-tools"]
 dependencies = []
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Environment :: Console",
+    "Intended Audience :: Developers",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.9",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Topic :: Software Development :: Libraries",
+    "Topic :: Internet :: WWW/HTTP",
+]
 
 [project.urls]
-Homepage = "https://plumbnote.com"
+Homepage = "https://github.com/plumbnote/plumbbridge"
 Repository = "https://github.com/plumbnote/plumbbridge"
 
 [project.scripts]

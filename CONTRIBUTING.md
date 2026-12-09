@@ -8,6 +8,7 @@ python demo/run.py                        # end-to-end demo
 python -m plumbbridge tools demo/fixture.json
 ```
 
+- Building the wheel or sdist (`python -m build`) needs setuptools 77 or newer for the SPDX `license` field; build isolation fetches it automatically.
 - Keep it dependency-free and small. A change that needs a third-party package needs a strong reason.
 - New behaviour comes with a test in `tests/test_plumbbridge.py`. Tests that involve HTTP use a real local server, not mocks.
 - An OpenAPI construct PlumbBridge cannot represent must skip that operation with a reason, never produce a tool that sends a wrong request.
