@@ -164,18 +164,23 @@ Checked end to end with a scripted stdio client and a local test API: `tools/lis
 
 ## Exit codes
 
-The same in every Plumb app:
+The same table in every Plumb app:
 
 | Code | Meaning |
 |---|---|
-| 0 | Success. |
-| 1 | The check ran and found something (a broken handoff, a rejected or unconfirmed repair, a failed gate). |
-| 2 | Could not do it: wrong command line, or bad, missing, empty or corrupt input, an unknown app, or the operation or fetch failed. |
-| 3 | PlumbGate only: the call is held for approval. |
-| 4 | PlumbGate only: the call is denied. |
-| 130 | Interrupted (Ctrl+C). |
+| 0 | Success; nothing wrong found. |
+| 1 | Ran fine, and the result is negative: a problem or finding was found, a check failed, or a gated call was denied or held. |
+| 2 | Usage, configuration or input error (bad flags, unreadable, invalid or empty input). |
+| 3 | Runtime or environment error you did not cause directly (network, I/O, missing dependency, unexpected internal error). |
+| 130 | Interrupted (Ctrl-C). |
 
-In PlumbBridge, `tools` and `serve` exit `0` on success and `2` when the command could not run (an unreadable or invalid description, a bad option, no exposed tools, a missing `--base-url`). `1`, `3` and `4` are not used. Stopping `serve` with Ctrl-C or by closing its input is a normal stop and exits `0`, not `130`.
+In PlumbBridge:
+
+- `tools` exits `0` when every operation in the description became a tool, and `1` when some were skipped (the `skipped` lines on stderr say why; the JSON for the others is still printed).
+- `serve` exits `0` when the client closes its input, which is the normal way an MCP client stops it.
+- `2`: a bad option, an unreadable or invalid description, an unknown `--tool`, a missing `--base-url`, a bad `--header-env`, or no exposed tools.
+- `3`: the output was closed while writing, or an unexpected internal error. Errors print one line on stderr; `--debug` (before the command, `plumbbridge --debug serve ...`) or `PLUMB_DEBUG=1` adds the traceback. API and network failures during `serve` do not end it: they come back to the agent as tool errors.
+- `130`: Ctrl-C. Calls already sent to the API may take up to `--timeout` to finish before the process ends.
 
 ## Limits
 

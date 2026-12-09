@@ -2,10 +2,12 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import os
 import re
 import sys
+import traceback
 from typing import Dict, List, Optional
 from urllib.parse import urlsplit
 
@@ -95,9 +97,12 @@ def _seconds(text: str) -> float:
 def main(argv: Optional[List[str]] = None) -> int:
     parser = argparse.ArgumentParser(
         prog="plumbbridge", description="OpenAPI operations as agent tools.",
-        epilog="exit codes (shared by all Plumb apps): 0 success (also when serve is stopped with Ctrl-C); "
-               "2 could not do it (bad option, unreadable or invalid description, no tools).")
+        epilog="exit codes: 0 success (serve: the client closed its input); 1 tools: some operations were "
+               "skipped; 2 bad option or unreadable/invalid description; 3 I/O or unexpected error; "
+               "130 interrupted (Ctrl-C).")
     parser.add_argument("--version", action="version", version=f"plumbbridge {__version__}")
+    parser.add_argument("--debug", action="store_true",
+                        help="show a traceback for unexpected errors (or set PLUMB_DEBUG=1)")
     commands = parser.add_subparsers(dest="command", required=True)
     for name, text in (("tools", "print the tool definitions as JSON, without calling anything"),
                        ("serve", "serve the tools to an agent over MCP (stdio)")):
@@ -110,36 +115,53 @@ def main(argv: Optional[List[str]] = None) -> int:
     sub.add_argument("--header-env", action="append", default=[], metavar="HEADER=ENV_VARIABLE",
                      help="send HEADER with the value of ENV_VARIABLE on every request (repeatable)")
     sub.add_argument("--timeout", type=_seconds, default=30.0, help="seconds to wait for the API (default 30)")
-    args = parser.parse_args(argv)
-
+    args = parser.parse_args(argv)  # a bad command line exits 2 here
     try:
-        spec = load(args.spec)
-        operations, skipped = build(spec)
-        exposed = select(operations, args.tool)
-        _report(exposed, operations, skipped)
-        if args.command == "tools":
-            print(json.dumps([op.tool() for op in exposed], indent=2))
-            return 0
-        if args.header_env and not args.base_url:
-            # Decision: credentials never go to a host named only by the description, which may not be yours.
-            raise SpecError("--header-env needs --base-url: credentials are only sent to a host you name "
-                            "yourself, never to the description's servers entry")
-        if not exposed:
-            raise SpecError("no operations are exposed, so the agent would get no tools. Name one with --tool NAME")
-        bridge = Bridge(exposed, _base_url(spec, args.base_url), _headers(args.header_env), args.timeout)
-    except SpecError as exc:
+        return _run(args)
+    except SpecError as exc:  # the user's input: one line, never a traceback
         print(f"plumbbridge: error: {exc}", file=sys.stderr)
         return 2
+    except KeyboardInterrupt:
+        return 130
+    except BrokenPipeError:
+        # the reader of stdout went away; point stdout at devnull so the exit flush does not fail again
+        with contextlib.suppress(OSError):  # also io.UnsupportedOperation: stdout without a file descriptor
+            os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
+        print("plumbbridge: error: the output was closed while writing", file=sys.stderr)
+        return 3
+    except Exception as exc:  # noqa: BLE001 - anything else is ours or the environment's, not the user's
+        debug = args.debug or os.environ.get("PLUMB_DEBUG") == "1"
+        if debug:
+            traceback.print_exc()
+        # only the type: a message could quote a header value; --debug shows the rest
+        print(f"plumbbridge: error: unexpected {type(exc).__name__}"
+              f"{'' if debug else ' (run with --debug or PLUMB_DEBUG=1 for details)'}", file=sys.stderr)
+        return 3
+
+
+def _run(args: argparse.Namespace) -> int:
+    spec = load(args.spec)
+    operations, skipped = build(spec)
+    exposed = select(operations, args.tool)
+    _report(exposed, operations, skipped)
+    if args.command == "tools":
+        print(json.dumps([op.tool() for op in exposed], indent=2))
+        if skipped:  # the description has operations that could not become tools: a finding, exit 1
+            print(f"plumbbridge: {len(skipped)} operation{'' if len(skipped) == 1 else 's'} skipped "
+                  "(see the skipped lines above)", file=sys.stderr)
+            return 1
+        return 0
+    if args.header_env and not args.base_url:
+        # Decision: credentials never go to a host named only by the description, which may not be yours.
+        raise SpecError("--header-env needs --base-url: credentials are only sent to a host you name "
+                        "yourself, never to the description's servers entry")
+    if not exposed:
+        raise SpecError("no operations are exposed, so the agent would get no tools. Name one with --tool NAME")
+    bridge = Bridge(exposed, _base_url(spec, args.base_url), _headers(args.header_env), args.timeout)
     print(f"plumbbridge {__version__}: serving {len(exposed)} tool{'' if len(exposed) == 1 else 's'} for {bridge.base_url} on stdio",
           file=sys.stderr)
-    try:
-        bridge.serve(sys.stdin.buffer, sys.stdout.buffer)
-    except BrokenPipeError:
-        # the client went away; stdout is pointed at devnull so the exit flush does not fail again
-        os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
-    except KeyboardInterrupt:
-        pass  # Ctrl-C: nothing left to answer
-    return 0
+    bridge.serve(sys.stdin.buffer, sys.stdout.buffer)
+    return 0  # the client closed its input: a normal stop
 
 
 if __name__ == "__main__":
