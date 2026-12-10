@@ -176,11 +176,11 @@ The same table in every Plumb app:
 
 | Code | Meaning |
 |---|---|
-| 0 | Success; nothing wrong found. |
-| 1 | Ran fine, and the result is negative: a problem or finding was found, a check failed, or a gated call was denied or held. |
-| 2 | Usage, configuration or input error (bad flags, unreadable, invalid or empty input). |
-| 3 | Runtime or environment error you did not cause directly (network, I/O, missing dependency, unexpected internal error). |
-| 130 | Interrupted (Ctrl-C). |
+| 0 | Success; nothing wrong found |
+| 1 | Ran fine, and the result is negative: a problem/finding/alert/regression was found, a check failed, or a gated call was denied |
+| 2 | Usage, configuration or input error (bad flags, bad config file, unreadable/invalid/empty input) |
+| 3 | Runtime/environment error the user did not cause directly (network, I/O, missing dependency or tool, unexpected internal error) |
+| 130 | Interrupted (Ctrl-C) |
 
 In PlumbBridge:
 
