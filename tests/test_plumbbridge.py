@@ -639,12 +639,13 @@ class PassOneAuditTests(unittest.TestCase):
             b'{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":2}}',
             b'{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"slow"}}',
             b'{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"slow"}}',
+            b'{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"slow"}}',
             b'{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":{"not":"hashable"}}}',
             b'{"jsonrpc":"2.0","id":3,"method":"ping"}'])
-        by_id = {a["id"]: a for a in answers}
-        self.assertEqual([a["id"] for a in answers], [0, 2, 3, 1])  # end of input still answers the call in flight
-        self.assertEqual(by_id[2]["error"]["code"], -32000)
-        self.assertIn("result", by_id[1])
+        self.assertEqual([a["id"] for a in answers], [0, 2, 1, 3, 1])  # end of input still answers the call in flight
+        self.assertEqual(answers[1]["error"]["code"], -32000)
+        self.assertEqual(answers[2]["error"]["code"], -32600)  # reusing an in-flight id cannot grow the queue
+        self.assertIn("result", answers[4])
 
 
 class BaseUrlTests(unittest.TestCase):
