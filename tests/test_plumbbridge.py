@@ -833,6 +833,14 @@ class CliTests(unittest.TestCase):
         with mock.patch.object(Bridge, "serve", return_value=None):
             self.assertEqual(self.run_main(*serve)[0], 0)
 
+    def test_plumb_debug_is_on_for_any_value_except_empty_or_0(self):
+        serve = ("serve", FIXTURE, "--base-url", "http://127.0.0.1:1")
+        for value, shown in (("1", True), ("true", True), ("yes", True), ("0", False), ("", False)):
+            with mock.patch.object(Bridge, "serve", side_effect=RuntimeError("boom")), \
+                    mock.patch.dict(os.environ, {"PLUMB_DEBUG": value}):
+                code, _, err = self.run_main(*serve)
+            self.assertEqual((code, "Traceback" in err), (3, shown), value)
+
     def test_help_shows_examples_for_every_command(self):
         for argv in (("--help",), ("tools", "--help"), ("serve", "--help"), ("config", "--help")):
             code, out, _ = self.run_main(*argv)
@@ -927,6 +935,21 @@ class CliTests(unittest.TestCase):
         self.assertEqual(api.seen[0][2]["X-Api-Key"], "k-123")
         self.assertNotIn(b"k-123", done.stdout + done.stderr)  # the secret reaches the API only
         self.assertIn(b"serving 1 tool for http://127.0.0.1:", done.stderr)  # not "1 tool(s)"
+
+    def test_serve_exits_3_quietly_when_its_output_is_closed_first(self):
+        # the answer to a tool call is written by a worker thread; a closed stdout there must not end in exit 0
+        proc = subprocess.Popen([sys.executable, "-m", "plumbbridge", "serve", FIXTURE, "--base-url", "http://127.0.0.1:1"],
+                                stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, cwd=str(ROOT),
+                                env=dict(os.environ, PLUMB_DEBUG=""))
+        proc.stdout.close()
+        proc.stdin.write(json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {
+            "name": "lookup_stock", "arguments": {"sku": "A-100"}}}).encode() + b"\n")
+        proc.stdin.close()
+        err = proc.stderr.read()
+        proc.stderr.close()
+        self.assertEqual(proc.wait(timeout=30), 3, err)
+        self.assertIn(b"plumbbridge: error: the output was closed while writing", err)
+        self.assertNotIn(b"Traceback", err)
 
     def test_demo_runs_end_to_end(self):
         done = subprocess.run([sys.executable, "-m", "plumbbridge", "demo"], capture_output=True, text=True, cwd=str(ROOT),

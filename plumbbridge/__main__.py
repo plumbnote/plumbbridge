@@ -180,7 +180,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         print("plumbbridge: error: the output was closed while writing", file=sys.stderr)
         return 3
     except Exception as exc:  # noqa: BLE001 - anything else is ours or the environment's, not the user's
-        debug = args.debug or os.environ.get("PLUMB_DEBUG") == "1"
+        debug = args.debug or os.environ.get("PLUMB_DEBUG", "") not in ("", "0")
         if debug:
             traceback.print_exc()
         # only the type: a message could quote a header value; --debug shows the rest

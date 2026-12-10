@@ -245,12 +245,16 @@ class Bridge:
         lock = threading.Lock()
         pending = set()  # ids of tool calls running or queued
         cancelled = set()  # always a subset of pending, so a client cannot grow it without limit
+        closed = threading.Event()  # stdout failed, maybe in a worker thread, where an exception would be lost
 
         def send(response: Any) -> None:
             if response is not None:
                 with lock:
-                    stdout.write(json.dumps(response).encode("ascii") + b"\n")
-                    stdout.flush()
+                    try:
+                        stdout.write(json.dumps(response).encode("ascii") + b"\n")
+                        stdout.flush()
+                    except OSError:  # a closed pipe: EPIPE, or EINVAL on Windows
+                        closed.set()
 
         def call(message: Dict[str, Any]) -> None:
             with lock:
@@ -265,7 +269,7 @@ class Bridge:
 
         pool = ThreadPoolExecutor(WORKERS)
         try:
-            while True:
+            while not closed.is_set():
                 line = stdin.readline(MAX_LINE_BYTES + 1)
                 if not line:
                     break
@@ -306,10 +310,14 @@ class Bridge:
                         pool.submit(call, message)
                 else:
                     send(self._answer(message))
+            if closed.is_set():
+                raise BrokenPipeError("stdout was closed")
         except BaseException:
             pool.shutdown(wait=False, cancel_futures=True)  # Ctrl-C or a closed stdout: queued calls are dropped
             raise
         pool.shutdown(wait=True)  # end of input: calls already received are finished and answered
+        if closed.is_set():  # closed while those last calls were answered
+            raise BrokenPipeError("stdout was closed")
 
 
 def _render(status: int, reason: str, body: Any, deadline: float) -> str:

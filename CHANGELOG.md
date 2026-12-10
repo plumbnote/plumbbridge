@@ -20,6 +20,8 @@ Fixed (pass 4 review):
 - `--debug` is also accepted after the command, as the error hint suggests.
 - A `null` value inside an object query argument is left out with `explode: false` too (before, it was sent as `null`).
 - `enum`, `const`, `default` and `example` values are no longer rewritten as if they were schemas.
+- `serve` exits `3` with one line on stderr when its output is closed before its input (before, a tool call answered after that was lost silently and `serve` exited `0`).
+- `PLUMB_DEBUG` turns on tracebacks for any value except empty or `0`, as in the other Plumbnote apps (before: only `1`).
 
 Fixes from the strict review (review2):
 

@@ -192,7 +192,7 @@ In PlumbBridge:
 - `serve` exits `0` when the client closes its input, which is the normal way an MCP client stops it.
 - `config` exits `0` when it printed the entry, and `2` for anything `serve` would refuse at startup.
 - `2`: a bad option, an unreadable or invalid description, an unknown `--tool`, a missing `--base-url`, a bad `--header-env`, or (`serve` and `config`) no exposed tools. `tools` with nothing exposed prints `[]` and the report.
-- `3`: the output was closed while writing, or an unexpected internal error. Errors print one line on stderr; `--debug` (`plumbbridge --debug serve ...` or `plumbbridge serve ... --debug`) or `PLUMB_DEBUG=1` adds the traceback. API and network failures during `serve` do not end it: they come back to the agent as tool errors.
+- `3`: the output was closed while writing, or an unexpected internal error. Errors print one line on stderr; `--debug` (`plumbbridge --debug serve ...` or `plumbbridge serve ... --debug`) or `PLUMB_DEBUG=1` (any value except empty or `0`) adds the traceback. API and network failures during `serve` do not end it: they come back to the agent as tool errors.
 - `130`: Ctrl-C. Calls already sent to the API may take up to `--timeout` to finish before the process ends.
 
 ## Status
@@ -231,6 +231,13 @@ See [CONTRIBUTING.md](CONTRIBUTING.md), [SECURITY.md](SECURITY.md) and [CHANGELO
 
 ## More from Plumbnote
 
-[PlumbGate](https://github.com/plumbnote/plumbgate) (approve or deny agent tool calls) · [PlumbCheck](https://github.com/plumbnote/plumbcheck) (test what agents do with tools) · [PlumbCenter](https://github.com/plumbnote/plumbcenter) (install and launch the Plumbnote apps)
+- **[PlumbDoctor](https://github.com/plumbnote/plumbdoctor)**: finds the first broken handoff in a failed automation run and proves the fix.
+- **[PlumbScout](https://github.com/plumbnote/plumbscout)**: watches a supplier's price list and tells you what changed.
+- **[PlumbStudio](https://github.com/plumbnote/plumbstudio)**: turns one product brief into reviewed, scheduled marketing copy, kept on your machine.
+- **[PlumbGate](https://github.com/plumbnote/plumbgate)**: allows, denies or holds an AI agent's tool call for human approval, with a tamper-evident log.
+- **[PlumbCode](https://github.com/plumbnote/plumbcode)**: when one AI coding CLI hits its limit, hands the task to the next in the same working tree.
+- **[PlumbCenter](https://github.com/plumbnote/plumbcenter)**: one window and one CLI to install, run and update every Plumbnote app.
+- **[PlumbCheck](https://github.com/plumbnote/plumbcheck)**: unit tests for what your AI agent *does*: tool calls, approvals and prompt injection, replayed from fixtures in CI.
+- All projects: [github.com/plumbnote](https://github.com/plumbnote) · [plumbnote.com](https://plumbnote.com)
 
 Built by [Plumbnote](https://plumbnote.com).
