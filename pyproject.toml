@@ -38,6 +38,7 @@ plumbbridge = "plumbbridge.__main__:main"
 
 [tool.setuptools]
 packages = ["plumbbridge"]
+package-data = { plumbbridge = ["warehouse.json"] }
 
 [tool.setuptools.dynamic]
 version = { attr = "plumbbridge.__version__" }

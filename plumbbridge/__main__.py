@@ -105,6 +105,7 @@ def _seconds(text: str) -> float:
 
 EXAMPLES = {
     None: """examples:
+  plumbbridge demo                                     see it work on a bundled sample, no setup
   plumbbridge tools openapi.json                       see which tools an agent would get
   plumbbridge tools openapi.json --tool create_order   expose exactly this one (writes are opt-in)
   plumbbridge config openapi.json --base-url https://api.example.com > mcp.json
@@ -142,6 +143,9 @@ def main(argv: Optional[List[str]] = None) -> int:
     parser.add_argument("--debug", action="store_true",
                         help="show a traceback for unexpected errors (or set PLUMB_DEBUG=1)")
     commands = parser.add_subparsers(dest="command", required=True)
+    demo = "try it on a bundled sample against a simulated local API (no setup, nothing leaves this machine)"
+    commands.add_parser("demo", help=demo, description=demo).add_argument(
+        "--debug", action="store_true", default=argparse.SUPPRESS, help=argparse.SUPPRESS)
     for name, text in (("tools", "print the tool definitions as JSON, without calling anything"),
                        ("serve", "serve the tools to an agent over MCP (stdio)"),
                        ("config", "print an MCP client config entry that runs serve with these options")):
@@ -186,6 +190,9 @@ def main(argv: Optional[List[str]] = None) -> int:
 
 
 def _run(args: argparse.Namespace) -> int:
+    if args.command == "demo":
+        from .demo import main as demo
+        return demo()
     spec = load(args.spec)
     operations, skipped = build(spec)
     exposed = select(operations, args.tool)

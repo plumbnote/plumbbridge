@@ -21,7 +21,7 @@ from plumbbridge.__main__ import _base_url, _headers, main  # noqa: E402
 from plumbbridge.openapi import Operation, SpecError, build, load, resolve, select  # noqa: E402
 from plumbbridge.server import Bridge, check  # noqa: E402
 
-FIXTURE = str(ROOT / "demo" / "fixture.json")
+FIXTURE = str(ROOT / "plumbbridge" / "warehouse.json")
 
 
 def spec_with(paths, **extra):
@@ -929,10 +929,12 @@ class CliTests(unittest.TestCase):
         self.assertIn(b"serving 1 tool for http://127.0.0.1:", done.stderr)  # not "1 tool(s)"
 
     def test_demo_runs_end_to_end(self):
-        done = subprocess.run([sys.executable, "demo/run.py"], capture_output=True, text=True, cwd=str(ROOT), timeout=60)
+        done = subprocess.run([sys.executable, "-m", "plumbbridge", "demo"], capture_output=True, text=True, cwd=str(ROOT),
+                              timeout=60)
         self.assertEqual(done.returncode, 0, done.stderr)
         for expected in ('"name": "lookup_stock"', '{"sku": "A-100", "warehouse": "north", "on_hand": 30}',
-                         "Rejected before any request was sent", "Unknown tool: 'reserve_stock'"):
+                         "Rejected before any request was sent", "Unknown tool: 'reserve_stock'",
+                         "Next: plumbbridge tools your-openapi.json"):
             self.assertIn(expected, done.stdout)
 
 
