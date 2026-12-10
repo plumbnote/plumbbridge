@@ -4,6 +4,13 @@
 
 Upgrade notes: exit codes follow the suite table. `tools` now exits `1` when some operations were skipped (before: `0`); Ctrl-C exits `130` (before: `0`); a closed output or an unexpected internal error exits `3` with one line on stderr (traceback only with `--debug` or `PLUMB_DEBUG=1`). Bad input stays `2`, and `serve` still exits `0` when the client closes its input.
 
+Added:
+
+- `plumbbridge config SPEC` prints a ready-to-paste `mcpServers` entry that runs `serve` with the same options (absolute paths, this Python). It checks the options as `serve` would and never reads secret values; `--name` sets the server name (default: from `info.title`).
+- The stderr report shows each tool's arguments, optional ones marked `?`: `lookup_stock(sku, warehouse?)`.
+- `--help` on every command ends with examples.
+- `serve` with no exposed tools lists the operations that `--tool` can name.
+
 Fixes from the strict review (review2):
 
 - Requests follow the OpenAPI defaults for serialization: query arrays and objects in `form` style with `explode` true or false, path parameters in `simple` style. Operations using other styles, or array or object path parameters, are skipped instead of sending a wrong request. A `null` query argument leaves the parameter out.

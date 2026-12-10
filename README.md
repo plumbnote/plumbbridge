@@ -28,8 +28,8 @@ The demo starts the real PlumbBridge server as a subprocess and talks to it over
 ```text
 1. Inspect the tools before connecting an agent
 $ plumbbridge tools demo/fixture.json
-exposed      GET /stock/{sku} -> lookup_stock
-not exposed  POST /stock/{sku}/reservations -> reserve_stock  (add --tool reserve_stock)
+exposed      GET /stock/{sku} -> lookup_stock(sku, warehouse?)
+not exposed  POST /stock/{sku}/reservations -> reserve_stock(sku, body)  (add --tool reserve_stock)
 [
   {
     "name": "lookup_stock",
@@ -96,7 +96,7 @@ python -m pip install "git+https://github.com/plumbnote/plumbbridge.git"
 
 From a checkout, no install is needed (`python -m plumbbridge ...`), or run `python -m pip install .` in the repository root.
 
-**1. Inspect.** Print the tool definitions without calling anything. A report on stderr lists what is exposed, what is held back, and what was skipped and why.
+**1. Inspect.** Print the tool definitions without calling anything. A report on stderr lists what is exposed (with each tool's arguments, optional ones marked `?`), what is held back, and what was skipped and why.
 
 ```sh
 plumbbridge tools openapi.json
@@ -108,7 +108,14 @@ plumbbridge tools openapi.json
 plumbbridge tools openapi.json --tool lookup_stock --tool reserve_stock
 ```
 
-**3. Serve.** Point your MCP client at the `serve` command. For example, in a client that reads an `mcpServers` block:
+**3. Serve.** Point your MCP client at the `serve` command. `plumbbridge config` takes the same options as `serve` and prints the entry for a client that reads an `mcpServers` block, with absolute paths, so you can paste it instead of writing it by hand:
+
+```sh
+plumbbridge config openapi.json --name warehouse --base-url https://warehouse.example.com \
+    --header-env Authorization=WAREHOUSE_AUTH
+```
+
+It checks the options as `serve` would (exposed tools, base URL, header names) and exits `2` with the same one-line errors. It never reads the secret: the `env` block holds a placeholder for you to replace. The entry runs `serve` with the Python that ran `config` (`<python> -m plumbbridge serve ...`), because MCP clients often start servers without your shell's `PATH`; install PlumbBridge into that Python first. Written by hand, the entry looks like this:
 
 ```json
 {
@@ -129,6 +136,7 @@ plumbbridge tools openapi.json --tool lookup_stock --tool reserve_stock
 | `--base-url URL` | API root to call. Default: the first `servers` entry of the description (variables take their `default`). Required with `--header-env`. If the description's server is relative (`/api/v1`) and you give a host only, the path is added. Must not contain `user:password@`, a query or a fragment. |
 | `--header-env HEADER=ENV_VARIABLE` | Send `HEADER` with the value of `ENV_VARIABLE` on every request. The value is never shown to the agent. Repeatable. |
 | `--timeout SECONDS` | How long to wait for the API, above 0. Default 30. |
+| `--name NAME` | `config` only: the server name in the printed entry. Default: the description's `info.title`, lower-cased with dashes. |
 
 Credentials are only sent to a host you name yourself: `--header-env` without `--base-url` is refused, because the description's `servers` entry may point anywhere. Without credentials, the first `servers` entry is used when `--base-url` is not given; check it in the startup line on stderr. One trailing newline in a `--header-env` value is dropped; any other line break, an empty value or a character outside Latin-1 is refused at startup. `serve` refuses to start with no exposed tools. Above 40 exposed tools it prints a warning, since agents choose less accurately among many tools.
 
@@ -178,6 +186,7 @@ In PlumbBridge:
 
 - `tools` exits `0` when every operation in the description became a tool, and `1` when some were skipped (the `skipped` lines on stderr say why; the JSON for the others is still printed).
 - `serve` exits `0` when the client closes its input, which is the normal way an MCP client stops it.
+- `config` exits `0` when it printed the entry, and `2` for anything `serve` would refuse at startup.
 - `2`: a bad option, an unreadable or invalid description, an unknown `--tool`, a missing `--base-url`, a bad `--header-env`, or no exposed tools.
 - `3`: the output was closed while writing, or an unexpected internal error. Errors print one line on stderr; `--debug` (before the command, `plumbbridge --debug serve ...`) or `PLUMB_DEBUG=1` adds the traceback. API and network failures during `serve` do not end it: they come back to the agent as tool errors.
 - `130`: Ctrl-C. Calls already sent to the API may take up to `--timeout` to finish before the process ends.
