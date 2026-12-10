@@ -95,6 +95,28 @@ Next: plumbbridge tools your-openapi.json
 
 </details>
 
+## Use it from Claude, Cursor, VS Code or your terminal agent
+
+One command per client, shown with the warehouse sample from the demo (use your own description and API root):
+
+| Client | Command | What it does |
+|---|---|---|
+| Claude Desktop | `plumbbridge config warehouse.json --base-url https://warehouse.example.com --client claude-desktop` | adds the server to its config |
+| Cursor | `... --client cursor` | adds it to `~/.cursor/mcp.json` |
+| VS Code | `... --client vscode` | prints the `.vscode/mcp.json` snippet |
+| Claude Code | `... --client claude-code` | prints the `claude mcp add --scope user ...` command to run |
+| Codex | `... --client codex` | prints the `codex mcp add ...` command to run |
+| Gemini CLI | `... --client gemini` | adds it to `~/.gemini/settings.json` |
+| OpenCode | `... --client opencode` | prints the `opencode mcp add ...` command to run |
+
+Writing keeps every other server and setting, saves a `.bak` copy first, and refuses (exit `2`, nothing changed) a file that is not valid JSON; running it twice gives the same file. Add `--print` to see the JSON without writing. Restart the client afterwards. With `--header-env`, the entry holds a placeholder such as `"WAREHOUSE_AUTH": "<value of the Authorization header>"`: fill in the real value in the client's config (or in the printed command) yourself. PlumbBridge never reads or writes a secret.
+
+The tools are your API's operations, one per `operationId` (`lookup_stock` for the sample), GET and HEAD only unless you name others with `--tool`. Check them first with `plumbbridge tools warehouse.json`.
+
+Skill: `plumbbridge skill install` teaches Claude Code when and how to use PlumbBridge (`~/.claude/skills/plumbbridge/SKILL.md`). For Claude.ai or Claude Desktop, zip the folder that `plumbbridge skill path` prints and upload it as a skill.
+
+ChatGPT and Grok only connect to MCP servers on the internet, which PlumbBridge does not offer, and there is no official Grok CLI to set up.
+
 ## Next steps
 
 From a checkout, no install is needed: `python -m plumbbridge ...`.
@@ -111,7 +133,7 @@ plumbbridge tools openapi.json
 plumbbridge tools openapi.json --tool lookup_stock --tool reserve_stock
 ```
 
-**3. Serve.** Point your MCP client at the `serve` command. `plumbbridge config` takes the same options as `serve` and prints the entry for a client that reads an `mcpServers` block, with absolute paths, so you can paste it instead of writing it by hand:
+**3. Serve.** Point your MCP client at the `serve` command. `plumbbridge config` takes the same options as `serve` and prints the entry for a client that reads an `mcpServers` block, with absolute paths, so you can paste it instead of writing it by hand (or let `--client` do it, see above):
 
 ```sh
 plumbbridge config openapi.json --name warehouse --base-url https://warehouse.example.com \
@@ -140,6 +162,8 @@ It checks the options as `serve` would (exposed tools, base URL, header names) a
 | `--header-env HEADER=ENV_VARIABLE` | Send `HEADER` with the value of `ENV_VARIABLE` on every request. The value is never shown to the agent. Repeatable. |
 | `--timeout SECONDS` | How long to wait for the API, a finite number above 0. Default 30. |
 | `--name NAME` | `config` only: the server name in the printed entry. Default: the description's `info.title`, lower-cased with dashes. |
+| `--client NAME` | `config` only: `claude-desktop`, `cursor` or `gemini` writes the entry into that client's config; `claude-code`, `codex`, `opencode` print the command to run; `vscode` prints a `.vscode/mcp.json` snippet. |
+| `--print` | `config --client` only: print what would be written, change nothing. |
 
 Credentials are only sent to a host you name yourself: `--header-env` without `--base-url` is refused, because the description's `servers` entry may point anywhere. Without credentials, the first `servers` entry is used when `--base-url` is not given; check it in the startup line on stderr. One trailing newline in a `--header-env` value is dropped; any other line break, an empty value or a character outside Latin-1 is refused at startup. `serve` refuses to start with no exposed tools. Above 40 exposed tools it prints a warning, since agents choose less accurately among many tools.
 
@@ -190,7 +214,8 @@ In PlumbBridge:
 - `tools` exits `0` when every operation in the description became a tool, and `1` when some were skipped (the `skipped` lines on stderr say why; the JSON for the others is still printed).
 - `demo` exits `0` when it ran end to end.
 - `serve` exits `0` when the client closes its input, which is the normal way an MCP client stops it.
-- `config` exits `0` when it printed the entry, and `2` for anything `serve` would refuse at startup.
+- `config` exits `0` when it printed or wrote the entry, and `2` for anything `serve` would refuse at startup or (`--client`) a client config file that is not valid JSON.
+- `skill` exits `0` when it printed the path or installed the skill.
 - `2`: a bad option, an unreadable or invalid description, an unknown `--tool`, a missing `--base-url`, a bad `--header-env`, or (`serve` and `config`) no exposed tools. `tools` with nothing exposed prints `[]` and the report.
 - `3`: the output was closed while writing, or an unexpected internal error. Errors print one line on stderr; `--debug` (`plumbbridge --debug serve ...` or `plumbbridge serve ... --debug`) or `PLUMB_DEBUG=1` (any value except empty or `0`) adds the traceback. API and network failures during `serve` do not end it: they come back to the agent as tool errors.
 - `130`: Ctrl-C. Calls already sent to the API may take up to `--timeout` to finish before the process ends.

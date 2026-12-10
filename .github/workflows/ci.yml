@@ -38,6 +38,7 @@ jobs:
           python -m pip install .
           plumbbridge --version
           plumbbridge demo
+          plumbbridge skill install  # fails if SKILL.md is not packaged
 
   package:
     name: Build and check wheel and sdist
