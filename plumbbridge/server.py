@@ -300,13 +300,16 @@ class Bridge:
                 if isinstance(message, dict) and message.get("method") == "tools/call" \
                         and isinstance(ident, (str, int)) and not isinstance(ident, bool):
                     with lock:
-                        busy = len(pending) >= MAX_PENDING
-                        if not busy:
+                        # a reused in-flight id is refused too: a set would count it once and the queue would be unbounded
+                        refusal = (_error(ident, -32600, f"Request id {ident!r} is already used by a call in progress")
+                                   if ident in pending else
+                                   _error(ident, -32000, f"Too many tool calls in progress (limit {MAX_PENDING}); "
+                                                         "retry when one has been answered")
+                                   if len(pending) >= MAX_PENDING else None)
+                        if refusal is None:
                             pending.add(ident)
-                            cancelled.discard(ident)  # a reused id is a new request
-                    if busy:
-                        send(_error(ident, -32000, f"Too many tool calls in progress (limit {MAX_PENDING}); "
-                                                   "retry when one has been answered"))
+                    if refusal is not None:
+                        send(refusal)
                     else:
                         pool.submit(call, message)
                 else:
