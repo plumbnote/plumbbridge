@@ -4,8 +4,8 @@ PlumbBridge is standard-library Python. There is nothing to install to work on i
 
 ```sh
 python -m unittest discover -s tests -v   # all tests, about fifteen seconds
-python demo/run.py                        # end-to-end demo
-python -m plumbbridge tools demo/fixture.json
+python -m plumbbridge demo                # end-to-end demo on the bundled sample
+python -m plumbbridge tools plumbbridge/warehouse.json
 ```
 
 - Building the wheel or sdist (`python -m build`) needs setuptools 77 or newer for the SPDX `license` field; build isolation fetches it automatically.

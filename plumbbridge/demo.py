@@ -1,8 +1,8 @@
-"""End-to-end demo: fixture.json -> tool definitions -> real MCP server -> HTTP call.
+"""`plumbbridge demo`: the bundled warehouse.json -> tool definitions -> real MCP server -> HTTP call.
 
-The PlumbBridge server below is the real one, started as a subprocess and spoken to over
-stdio exactly as an agent would. Only the warehouse API is SIMULATED: a tiny local HTTP
-server in this file, bound to 127.0.0.1. Nothing leaves this machine.
+The PlumbBridge server is the real one, started as a subprocess and spoken to over stdio exactly as
+an agent would. Only the warehouse API is SIMULATED: a tiny local HTTP server bound to 127.0.0.1.
+Nothing leaves this machine.
 """
 import json
 import subprocess
@@ -12,8 +12,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
-ROOT = Path(__file__).resolve().parent.parent
-FIXTURE = str(Path(__file__).with_name("fixture.json"))
+SAMPLE = str(Path(__file__).with_name("warehouse.json"))
 STOCK = {"A-100": {"north": 30, "south": 12}}
 
 
@@ -39,21 +38,22 @@ class SimulatedWarehouse(BaseHTTPRequestHandler):
         pass
 
 
-def main():
+def main() -> int:
     api = ThreadingHTTPServer(("127.0.0.1", 0), SimulatedWarehouse)
     threading.Thread(target=api.serve_forever, daemon=True).start()
-    command = [sys.executable, "-m", "plumbbridge"]
+    # the parent of the package, so `-m plumbbridge` works from a checkout as well as when installed
+    command, cwd = [sys.executable, "-m", "plumbbridge"], str(Path(__file__).resolve().parent.parent)
 
     print("1. Inspect the tools before connecting an agent")
-    print("$ plumbbridge tools demo/fixture.json")
+    print("$ plumbbridge tools warehouse.json")
     sys.stdout.flush()
-    subprocess.run(command + ["tools", FIXTURE], cwd=ROOT, check=True, stderr=subprocess.STDOUT)
+    subprocess.run(command + ["tools", SAMPLE], cwd=cwd, check=True, stderr=subprocess.STDOUT)
 
     print("\n2. Serve them over MCP and call one (simulated warehouse API on 127.0.0.1)")
-    print("$ plumbbridge serve demo/fixture.json --base-url http://127.0.0.1:<port>")
+    print("$ plumbbridge serve warehouse.json --base-url http://127.0.0.1:<port>")
     server = subprocess.Popen(
-        command + ["serve", FIXTURE, "--base-url", "http://127.0.0.1:%d" % api.server_port],
-        cwd=ROOT, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        command + ["serve", SAMPLE, "--base-url", "http://127.0.0.1:%d" % api.server_port],
+        cwd=cwd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
 
     def ask(ident, method, params):
         request = {"jsonrpc": "2.0", "id": ident, "method": method, "params": params}
@@ -84,7 +84,5 @@ def main():
         server.wait(timeout=10)
         api.shutdown()
     print("\nThe write operation reserve_stock was never exposed: pass --tool reserve_stock to opt in.")
-
-
-if __name__ == "__main__":
-    main()
+    print("Next: plumbbridge tools your-openapi.json")
+    return 0

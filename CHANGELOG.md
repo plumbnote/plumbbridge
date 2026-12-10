@@ -6,10 +6,22 @@ Upgrade notes: exit codes follow the suite table. `tools` now exits `1` when som
 
 Added:
 
+- One-line installers: `install.ps1` (Windows, `irm ... | iex`) and `install.sh` (macOS/Linux, `curl ... | sh`). They install from `main` with pipx, uv or a private virtualenv. CI runs both.
+- `plumbbridge demo` runs the bundled warehouse sample end to end against a simulated local API, so the first run needs no checkout, key or config. It replaces `demo/run.py`; the sample moved from `demo/fixture.json` to `plumbbridge/warehouse.json`.
 - `plumbbridge config SPEC` prints a ready-to-paste `mcpServers` entry that runs `serve` with the same options (absolute paths, this Python). It checks the options as `serve` would and never reads secret values; `--name` sets the server name (default: from `info.title`).
 - The stderr report shows each tool's arguments, optional ones marked `?`: `lookup_stock(sku, warehouse?)`.
 - `--help` on every command ends with examples.
 - `serve` with no exposed tools lists the operations that `--tool` can name.
+
+Fixed (pass 4 review):
+
+- `serve`: a `tools/call` cancelled while it waits for a worker is dropped before its HTTP request is sent (before, a cancelled write could still reach the API).
+- `--timeout inf` or `nan` is refused (before, every call failed with an internal error); `config` repeats `--timeout` exactly instead of rounding it.
+- `--debug` is also accepted after the command, as the error hint suggests.
+- A `null` value inside an object query argument is left out with `explode: false` too (before, it was sent as `null`).
+- `enum`, `const`, `default` and `example` values are no longer rewritten as if they were schemas.
+- `serve` exits `3` with one line on stderr when its output is closed before its input (before, a tool call answered after that was lost silently and `serve` exited `0`).
+- `PLUMB_DEBUG` turns on tracebacks for any value except empty or `0`, as in the other Plumbnote apps (before: only `1`).
 
 Fixes from the strict review (review2):
 

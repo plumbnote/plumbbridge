@@ -13,7 +13,7 @@ from typing import Any, BinaryIO, Dict, List, Optional, Tuple
 from urllib.parse import quote, urlsplit
 
 from . import __version__
-from .openapi import BODY, Operation
+from .openapi import BODY, Operation, _types
 
 PROTOCOL_VERSIONS = ("2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05")  # newest first
 MAX_RESPONSE_BYTES = 1_000_000
@@ -72,7 +72,7 @@ def _ints(value: Any, schema: Any) -> Any:
     """value with integral floats turned into ints where schema says integer: check() accepts 1.0, strict APIs do not."""
     if not isinstance(schema, dict):
         return value
-    if isinstance(value, float) and value.is_integer() and "integer" in _kinds(schema) and "number" not in _kinds(schema):
+    if isinstance(value, float) and value.is_integer() and "integer" in _types(schema) and "number" not in _types(schema):
         return int(value)
     if isinstance(value, dict):
         properties = schema.get("properties") or {}
@@ -80,11 +80,6 @@ def _ints(value: Any, schema: Any) -> Any:
     if isinstance(value, list):
         return [_ints(v, schema.get("items")) for v in value]
     return value
-
-
-def _kinds(schema: Dict[str, Any]) -> List[Any]:
-    kind = schema.get("type")
-    return kind if isinstance(kind, list) else [kind]
 
 
 def _text(value: Any) -> str:
@@ -98,11 +93,11 @@ def _text(value: Any) -> str:
 def _query(name: str, value: Any, explode: bool) -> Optional[List[Tuple[str, str]]]:
     """OpenAPI form style: name=a&name=b, or name=a,b without explode; objects as k=v pairs. None: not representable."""
     if isinstance(value, dict):
-        pairs = list(value.items())
+        pairs = [(k, v) for k, v in value.items() if v is not None]  # null: the key is left out
         if any(isinstance(v, (dict, list)) for _, v in pairs):
             return None
         if explode:
-            return [(str(k), _text(v)) for k, v in pairs if v is not None]
+            return [(str(k), _text(v)) for k, v in pairs]
         return [(name, ",".join(quote(_text(x), safe="") for kv in pairs for x in kv))]
     if isinstance(value, list):
         if any(isinstance(v, (dict, list)) or v is None for v in value):
@@ -111,11 +106,6 @@ def _query(name: str, value: Any, explode: bool) -> Optional[List[Tuple[str, str
             return [(name, _text(v)) for v in value]
         return [(name, ",".join(quote(_text(v), safe="") for v in value))]
     return [(name, _text(value))]
-
-
-def _safe(url: str) -> str:
-    """The URL without its query: tool results and logs never show query values."""
-    return url.split("?", 1)[0]
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -167,7 +157,7 @@ class Bridge:
         if BODY in arguments:
             data = json.dumps(_ints(arguments[BODY], (op.input_schema.get("properties") or {}).get(BODY))).encode("utf-8")
             headers["Content-Type"] = op.content_type
-        where = f"{op.method.upper()} {_safe(url)}"
+        where = f"{op.method.upper()} {url.split('?', 1)[0]}"  # never the query: it may hold values
         deadline = time.monotonic() + self.timeout
         try:
             request = urllib.request.Request(url, data=data, headers=headers, method=op.method.upper())
@@ -255,15 +245,21 @@ class Bridge:
         lock = threading.Lock()
         pending = set()  # ids of tool calls running or queued
         cancelled = set()  # always a subset of pending, so a client cannot grow it without limit
+        closed = threading.Event()  # stdout failed, maybe in a worker thread, where an exception would be lost
 
         def send(response: Any) -> None:
             if response is not None:
                 with lock:
-                    stdout.write(json.dumps(response).encode("ascii") + b"\n")
-                    stdout.flush()
+                    try:
+                        stdout.write(json.dumps(response).encode("ascii") + b"\n")
+                        stdout.flush()
+                    except OSError:  # a closed pipe: EPIPE, or EINVAL on Windows
+                        closed.set()
 
         def call(message: Dict[str, Any]) -> None:
-            response = self._answer(message)  # never raises: _one turns exceptions into -32603
+            with lock:
+                skip = message["id"] in cancelled  # cancelled while queued: the request is never sent
+            response = None if skip else self._answer(message)  # never raises: _one turns exceptions into -32603
             with lock:
                 pending.discard(message["id"])
                 if message["id"] in cancelled:
@@ -273,7 +269,7 @@ class Bridge:
 
         pool = ThreadPoolExecutor(WORKERS)
         try:
-            while True:
+            while not closed.is_set():
                 line = stdin.readline(MAX_LINE_BYTES + 1)
                 if not line:
                     break
@@ -314,10 +310,14 @@ class Bridge:
                         pool.submit(call, message)
                 else:
                     send(self._answer(message))
+            if closed.is_set():
+                raise BrokenPipeError("stdout was closed")
         except BaseException:
             pool.shutdown(wait=False, cancel_futures=True)  # Ctrl-C or a closed stdout: queued calls are dropped
             raise
         pool.shutdown(wait=True)  # end of input: calls already received are finished and answered
+        if closed.is_set():  # closed while those last calls were answered
+            raise BrokenPipeError("stdout was closed")
 
 
 def _render(status: int, reason: str, body: Any, deadline: float) -> str:

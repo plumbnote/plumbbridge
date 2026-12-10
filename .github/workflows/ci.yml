@@ -32,12 +32,12 @@ jobs:
       - name: Unit, protocol and end-to-end tests (standard library only)
         run: python -m unittest discover -s tests -v
       - name: Demo
-        run: python demo/run.py
+        run: python -m plumbbridge demo
       - name: Installed command
         run: |
           python -m pip install .
           plumbbridge --version
-          plumbbridge tools demo/fixture.json
+          plumbbridge demo
 
   package:
     name: Build and check wheel and sdist
@@ -54,3 +54,60 @@ jobs:
           python -m pip install build twine
           python -m build
           twine check --strict dist/*
+
+  installer:
+    name: One-line installer on ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: install.sh (pipx path)
+        if: runner.os != 'Windows'
+        env:
+          PLUMBBRIDGE_SOURCE: ${{ github.workspace }}
+        run: |
+          sh ./install.sh
+          export PATH="$HOME/.local/bin:$PATH"
+          plumbbridge --version | grep -q "plumbbridge "
+          plumbbridge demo
+      - name: install.sh (venv fallback, no pipx/uv)
+        if: runner.os != 'Windows'
+        env:
+          PLUMBBRIDGE_SOURCE: ${{ github.workspace }}
+          PLUMBBRIDGE_HOME: ${{ runner.temp }}/plumbbridge-home
+        run: |
+          # Minimal PATH: only python3 and the coreutils the script needs, so pipx/uv are invisible.
+          NOBIN="$RUNNER_TEMP/nobin"; mkdir -p "$NOBIN"
+          for t in mkdir ln chmod dirname; do ln -sf "$(command -v $t)" "$NOBIN/$t"; done
+          ln -sf "$(command -v python3)" "$NOBIN/python3"
+          PATH="$NOBIN" HOME="$RUNNER_TEMP/fakehome" /bin/sh ./install.sh
+          "$RUNNER_TEMP/fakehome/.local/bin/plumbbridge" --version
+      - name: install.ps1 (irm | iex style)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          PLUMBBRIDGE_SOURCE: ${{ github.workspace }}
+        run: |
+          Get-Content ./install.ps1 -Raw | Invoke-Expression
+          $env:Path = [Environment]::GetEnvironmentVariable('Path','User') + ';' + $env:Path
+          plumbbridge --version
+          plumbbridge demo
+      - name: install.ps1 under Windows PowerShell 5.1 (venv fallback)
+        if: runner.os == 'Windows'
+        shell: powershell
+        env:
+          PLUMBBRIDGE_SOURCE: ${{ github.workspace }}
+          PLUMBBRIDGE_HOME: ${{ runner.temp }}\plumbbridge-home
+        run: |
+          Get-Content ./install.ps1 -Raw | Invoke-Expression
+          $env:Path = [Environment]::GetEnvironmentVariable('Path','User') + ';' + $env:Path
+          plumbbridge --version
