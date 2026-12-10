@@ -648,6 +648,54 @@ class PassOneAuditTests(unittest.TestCase):
         self.assertIn("result", answers[4])
 
 
+class SimplifyPassTests(unittest.TestCase):
+    """Regression tests for the pass 4 review (polish/simplify)."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.api = ThreadingHTTPServer(("127.0.0.1", 0), RecordingApi)
+        cls.api.seen = []
+        threading.Thread(target=cls.api.serve_forever, daemon=True).start()
+        cls.base = "http://127.0.0.1:%d" % cls.api.server_port
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.api.shutdown()
+        cls.api.server_close()
+
+    def setUp(self):
+        self.api.seen.clear()
+        self.bridge = Bridge(build(API_SPEC)[0], self.base, timeout=5)
+
+    def test_a_call_cancelled_while_queued_is_never_sent(self):
+        import plumbbridge.server as server
+        self.addCleanup(setattr, server, "WORKERS", server.WORKERS)
+        server.WORKERS = 1  # call 2 waits behind the slow call 1, then is cancelled
+        stdout = io.BytesIO()
+        with contextlib.redirect_stderr(io.StringIO()):
+            self.bridge.serve(io.BytesIO(
+                b'{"jsonrpc":"2.0","id":0,"method":"initialize","params":{}}\n'
+                b'{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"slow"}}\n'
+                b'{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"missing"}}\n'
+                b'{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":2}}\n'), stdout)
+        self.assertEqual([json.loads(a)["id"] for a in stdout.getvalue().splitlines()], [0, 1])
+        self.assertEqual([seen[1] for seen in self.api.seen], ["/slow"])  # /missing was never requested
+
+    def test_null_values_in_an_object_query_are_left_out_in_both_styles(self):
+        result = self.bridge.call(self.bridge.operations["styles"],
+                                  {"id": 1, "obj": {"a": "1", "b": None}, "flat": {"x": "1", "y": None}})
+        self.assertFalse(result["isError"])
+        self.assertEqual(self.api.seen[0][1], "/styles/1?a=1&flat=x,1")
+
+    def test_literal_values_in_a_schema_are_not_rewritten(self):
+        value = {"mode": "x", "nullable": True, "readOnly": True}
+        operations, _ = build(spec_with({"/m": {"post": {"operationId": "m", "requestBody": {"content": {
+            "application/json": {"schema": {"type": "object", "enum": [value], "default": value}}}}}}}))
+        body = operations[0].input_schema["properties"]["body"]
+        self.assertEqual((body["enum"], body["default"]), ([value], value))
+        self.assertIsNone(check(value, body, "body"))
+
+
 class BaseUrlTests(unittest.TestCase):
     def test_default_is_the_first_server_with_variable_defaults(self):
         spec = {"servers": [{"url": "https://{region}.example.com/v1",
@@ -837,6 +885,20 @@ class CliTests(unittest.TestCase):
         self.assertEqual(done.returncode, 0, done.stderr)
         answers = {a["id"]: a for a in map(json.loads, done.stdout.splitlines())}
         self.assertEqual([t["name"] for t in answers[2]["result"]["tools"]], ["lookup_stock"])
+
+    def test_infinite_timeout_is_refused_and_config_keeps_the_exact_timeout(self):
+        for value in ("inf", "nan"):
+            code, out, err = self.run_main("serve", FIXTURE, "--timeout", value)
+            self.assertEqual((code, out), (2, ""), value)
+            self.assertIn("above 0", err)
+        code, out, _ = self.run_main("config", FIXTURE, "--base-url", "http://x", "--timeout", "1234567")
+        self.assertEqual((code, json.loads(out)["mcpServers"]["warehouse"]["args"][-2:]), (0, ["--timeout", "1234567.0"]))
+
+    def test_debug_after_the_command_works_as_the_hint_says(self):
+        with mock.patch.object(Bridge, "serve", side_effect=RuntimeError("boom")),                 mock.patch.dict(os.environ, {"PLUMB_DEBUG": ""}):
+            code, _, err = self.run_main("serve", FIXTURE, "--base-url", "http://127.0.0.1:1", "--debug")
+        self.assertEqual(code, 3)
+        self.assertIn("Traceback", err)
 
     def test_version(self):
         code, out, _ = self.run_main("--version")

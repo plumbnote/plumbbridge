@@ -45,20 +45,23 @@ def _base_url(spec: dict, override: Optional[str]) -> str:
     return url
 
 
-def _headers(pairs: List[str]) -> Dict[str, str]:
+def _headers(pairs: List[str], read: bool = True) -> Dict[str, str]:
+    """--header-env pairs as headers. read=False (config) checks the pairs but never reads a secret."""
     headers = {}
     for pair in pairs:
         name, _, variable = pair.partition("=")
         if not name or not variable:
             raise SpecError(f"--header-env expects HEADER=ENV_VARIABLE, got {pair!r}")
+        if not _TOKEN.match(name):
+            raise SpecError(f"header name for {variable} is not a valid HTTP header name")
+        if not read:
+            continue
         if variable not in os.environ:
             raise SpecError(f"environment variable {variable} (for header {name}) is not set")
         # Secrets read from files in CI often end with one newline: that one is dropped.
         value = os.environ[variable]
         value = value[:-2] if value.endswith("\r\n") else value[:-1] if value.endswith("\n") else value
         # The messages below must never contain the value itself.
-        if not _TOKEN.match(name):
-            raise SpecError(f"header name for {variable} is not a valid HTTP header name")
         if not value:
             raise SpecError(f"environment variable {variable} (for header {name}) is empty")
         if any(c in value for c in "\r\n\0"):
@@ -95,8 +98,8 @@ def _report(exposed: List[Operation], operations: List[Operation], skipped: List
 
 def _seconds(text: str) -> float:
     value = float(text)
-    if not value > 0:  # also refuses nan
-        raise argparse.ArgumentTypeError("must be a number of seconds above 0")
+    if not 0 < value < float("inf"):  # also refuses nan
+        raise argparse.ArgumentTypeError("must be a finite number of seconds above 0")
     return value
 
 
@@ -144,6 +147,8 @@ def main(argv: Optional[List[str]] = None) -> int:
                        ("config", "print an MCP client config entry that runs serve with these options")):
         sub = commands.add_parser(name, help=text, description=text, epilog=EXAMPLES[name],
                                   formatter_class=argparse.RawDescriptionHelpFormatter)
+        # --debug also works after the command; SUPPRESS keeps it from resetting a --debug given before it
+        sub.add_argument("--debug", action="store_true", default=argparse.SUPPRESS, help=argparse.SUPPRESS)
         sub.add_argument("spec", help="OpenAPI 3 description (JSON file)")
         sub.add_argument("--tool", action="append", default=[], metavar="NAME",
                          help="expose exactly this operation (repeatable). Default: every GET and HEAD operation")
@@ -213,12 +218,7 @@ def _run(args: argparse.Namespace) -> int:
 
 def _client_config(spec: dict, args: argparse.Namespace) -> dict:
     """The "mcpServers" entry that runs `serve` with the same options, for pasting into an MCP client."""
-    for pair in args.header_env:  # checked like serve, but the value is never read: it may not be set here
-        header, _, variable = pair.partition("=")
-        if not header or not variable:
-            raise SpecError(f"--header-env expects HEADER=ENV_VARIABLE, got {pair!r}")
-        if not _TOKEN.match(header):
-            raise SpecError(f"header name for {variable} is not a valid HTTP header name")
+    _headers(args.header_env, read=False)  # checked like serve; the secret may not be set here
     serve = ["-m", "plumbbridge", "serve", os.path.abspath(args.spec)]
     for name in dict.fromkeys(args.tool):
         serve += ["--tool", name]
@@ -227,7 +227,7 @@ def _client_config(spec: dict, args: argparse.Namespace) -> dict:
     for pair in args.header_env:
         serve += ["--header-env", pair]
     if args.timeout != 30.0:
-        serve += ["--timeout", f"{args.timeout:g}"]
+        serve += ["--timeout", str(args.timeout)]
     info = spec.get("info")
     title = str(info.get("title") or "") if isinstance(info, dict) else ""
     name = args.name or re.sub(r"[^a-z0-9]+", "-", title.lower()).strip("-") or "plumbbridge"
