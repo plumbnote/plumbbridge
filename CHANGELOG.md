@@ -6,6 +6,8 @@ Upgrade notes: exit codes follow the suite table. `tools` now exits `1` when som
 
 Added:
 
+- `plumbbridge config ... --client {claude-desktop,cursor,gemini,claude-code,codex,opencode,vscode}`: writes the server into Claude Desktop, Cursor or Gemini CLI's config (other servers kept, `.bak` first, invalid JSON refused with exit `2`, idempotent; `--print` writes nothing), or prints the Claude Code, Codex or OpenCode command, or the VS Code `.vscode/mcp.json` snippet. Secrets stay placeholders.
+- A Claude Skill ships in the package: `plumbbridge skill install` copies it to `~/.claude/skills/plumbbridge/SKILL.md`; `plumbbridge skill path` prints the packaged file.
 - One-line installers: `install.ps1` (Windows, `irm ... | iex`) and `install.sh` (macOS/Linux, `curl ... | sh`). They install from `main` with pipx, uv or a private virtualenv. CI runs both.
 - `plumbbridge demo` runs the bundled warehouse sample end to end against a simulated local API, so the first run needs no checkout, key or config. It replaces `demo/run.py`; the sample moved from `demo/fixture.json` to `plumbbridge/warehouse.json`.
 - `plumbbridge config SPEC` prints a ready-to-paste `mcpServers` entry that runs `serve` with the same options (absolute paths, this Python). It checks the options as `serve` would and never reads secret values; `--name` sets the server name (default: from `info.title`).

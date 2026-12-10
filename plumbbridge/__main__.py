@@ -6,8 +6,12 @@ import contextlib
 import json
 import os
 import re
+import shlex
+import shutil
+import subprocess
 import sys
 import traceback
+from pathlib import Path
 from typing import Dict, List, Optional
 from urllib.parse import urlsplit
 
@@ -110,6 +114,9 @@ EXAMPLES = {
   plumbbridge tools openapi.json --tool create_order   expose exactly this one (writes are opt-in)
   plumbbridge config openapi.json --base-url https://api.example.com > mcp.json
                                                        print a ready-to-paste MCP client config
+  plumbbridge config openapi.json --base-url https://api.example.com --client claude-desktop
+                                                       add it to Claude Desktop (or cursor, gemini, ...)
+  plumbbridge skill install                            teach Claude Code how to use PlumbBridge
   plumbbridge serve openapi.json --base-url https://api.example.com --header-env Authorization=API_AUTH
 
 exit codes: 0 success (serve: the client closed its input); 1 tools: some operations were skipped;
@@ -129,9 +136,18 @@ Run by an MCP client, not by hand: it reads JSON-RPC on stdin. `plumbbridge conf
   plumbbridge config openapi.json --name warehouse --base-url https://api.example.com \\
       --header-env Authorization=WAREHOUSE_AUTH --tool lookup_stock
 
+  plumbbridge config openapi.json --base-url https://api.example.com --client cursor
+  plumbbridge config openapi.json --base-url https://api.example.com --client claude-code
+
 Prints an "mcpServers" block, the format many MCP clients read, with absolute paths. It runs serve
 with the Python that ran this command, so install plumbbridge into it first.
-Secret values are never read: fill in the "env" placeholders yourself.""",
+--client claude-desktop, cursor or gemini adds the entry to that client's config file (other servers
+are kept, a .bak copy is made first); add --print to see the JSON without writing. --client
+claude-code, codex or opencode prints the command to run; vscode prints a .vscode/mcp.json snippet.
+Secret values are never read or written: fill in the "env" placeholders yourself.""",
+    "skill": """examples:
+  plumbbridge skill install      copy the Claude Skill to ~/.claude/skills/plumbbridge/SKILL.md
+  plumbbridge skill path         print where the packaged SKILL.md is (zip its folder for Claude.ai)""",
 }
 
 
@@ -165,6 +181,17 @@ def main(argv: Optional[List[str]] = None) -> int:
         sub.add_argument("--timeout", type=_seconds, default=30.0, help="seconds to wait for the API (default 30)")
         if name == "config":
             sub.add_argument("--name", help="server name in the config. Default: from the description's title")
+            sub.add_argument("--client", choices=CLIENTS,
+                             help="add the entry to this client's config (claude-desktop, cursor, gemini) or print "
+                                  "its setup command or snippet (claude-code, codex, opencode, vscode)")
+            sub.add_argument("--print", action="store_true", dest="print_only",
+                             help="with --client: print what would be written, change nothing")
+    text = "install or locate the Claude Skill that teaches an agent to use PlumbBridge"
+    skill = commands.add_parser("skill", help=text, description=text, epilog=EXAMPLES["skill"],
+                                formatter_class=argparse.RawDescriptionHelpFormatter)
+    skill.add_argument("--debug", action="store_true", default=argparse.SUPPRESS, help=argparse.SUPPRESS)
+    skill.add_argument("action", choices=("install", "path"),
+                       help="install: copy it to ~/.claude/skills/plumbbridge/; path: print the packaged file")
     args = parser.parse_args(argv)  # a bad command line exits 2 here
     try:
         return _run(args)
@@ -193,6 +220,8 @@ def _run(args: argparse.Namespace) -> int:
     if args.command == "demo":
         from .demo import main as demo
         return demo()
+    if args.command == "skill":
+        return _skill(args.action)
     spec = load(args.spec)
     operations, skipped = build(spec)
     exposed = select(operations, args.tool)
@@ -214,8 +243,11 @@ def _run(args: argparse.Namespace) -> int:
                         f"Name one with --tool NAME (available: {available})")
     base_url = _base_url(spec, args.base_url)
     if args.command == "config":
-        print(json.dumps(_client_config(spec, args), indent=2))
-        return 0
+        name, entry = _client_config(spec, args)
+        if not args.client:
+            print(json.dumps({"mcpServers": {name: entry}}, indent=2))
+            return 0
+        return _setup_client(args.client, name, entry, args.print_only)
     bridge = Bridge(exposed, base_url, _headers(args.header_env), args.timeout)
     print(f"plumbbridge {__version__}: serving {len(exposed)} tool{'' if len(exposed) == 1 else 's'} for {bridge.base_url} on stdio",
           file=sys.stderr)
@@ -243,7 +275,110 @@ def _client_config(spec: dict, args: argparse.Namespace) -> dict:
     if args.header_env:
         entry["env"] = {pair.partition("=")[2]: f"<value of the {pair.partition('=')[0]} header>"
                         for pair in args.header_env}
-    return {"mcpServers": {name: entry}}
+    return name, entry
+
+
+CLIENTS = ("claude-desktop", "cursor", "gemini", "claude-code", "codex", "opencode", "vscode")
+SKILL = Path(__file__).with_name("skill") / "SKILL.md"
+
+
+def _client_file(client: str) -> Path:
+    """The config file of a client that reads an "mcpServers" block."""
+    if client == "cursor":
+        return Path.home() / ".cursor" / "mcp.json"
+    if client == "gemini":
+        return Path.home() / ".gemini" / "settings.json"
+    if sys.platform == "win32":
+        return Path(os.environ.get("APPDATA") or Path.home() / "AppData" / "Roaming") / "Claude" / "claude_desktop_config.json"
+    if sys.platform == "darwin":
+        return Path.home() / "Library" / "Application Support" / "Claude" / "claude_desktop_config.json"
+    return Path.home() / ".config" / "Claude" / "claude_desktop_config.json"
+
+
+def _write(path: Path, text: str) -> None:
+    """Write text atomically, keeping a .bak copy of a different earlier version; the same text is a no-op."""
+    if path.exists():
+        if path.read_text(encoding="utf-8") == text:
+            return
+        shutil.copyfile(path, path.with_name(path.name + ".bak"))
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_name(path.name + ".tmp")
+    temporary.write_text(text, encoding="utf-8")
+    os.replace(temporary, path)
+
+
+def _merged(path: Path, name: str, entry: dict) -> str:
+    """The client's config with this server added. Every other key and server is kept."""
+    data: dict = {}
+    if path.exists():
+        text = path.read_text(encoding="utf-8")
+        fix = "; fix or move it, then run this again. Nothing was changed"
+        try:
+            data = json.loads(text) if text.strip() else {}
+        except ValueError:
+            raise SpecError(f"{path} is not valid JSON{fix}") from None
+        if not isinstance(data, dict) or not isinstance(data.get("mcpServers", {}), dict):
+            raise SpecError(f'{path} has no JSON object at the top or its "mcpServers" is not an object{fix}')
+    data.setdefault("mcpServers", {})[name] = entry
+    return json.dumps(data, indent=2) + "\n"
+
+
+def _command_line(words: List[str]) -> str:
+    return subprocess.list2cmdline(words) if sys.platform == "win32" else shlex.join(words)
+
+
+def _setup_client(client: str, name: str, entry: dict, print_only: bool) -> int:
+    env = entry.get("env", {})
+    command = [entry["command"], *entry["args"]]
+    if client in ("claude-desktop", "cursor", "gemini"):
+        path = _client_file(client)
+        text = _merged(path, name, entry)
+        if print_only:
+            print(text, end="")
+            print(f"plumbbridge: --print: nothing was written to {path}", file=sys.stderr)
+            return 0
+        _write(path, text)
+        print(f'Added "{name}" to {path}')
+        if env:
+            print(f"Fill in the env value{'s' if len(env) > 1 else ''} ({', '.join(env)}) in that file; "
+                  "PlumbBridge never writes a secret.")
+        label = {"claude-desktop": "Claude Desktop", "cursor": "Cursor", "gemini": "Gemini CLI"}[client]
+        print(f"Restart {label} to load it.")
+        return 0
+    if client == "vscode":
+        server = {"type": "stdio", "command": entry["command"], "args": entry["args"]}
+        if env:
+            server["env"] = env
+        print(json.dumps({"servers": {name: server}}, indent=2))
+        print("Put this in .vscode/mcp.json in your workspace" + (" and fill in the env values." if env else "."),
+              file=sys.stderr)
+        return 0
+    flags = [f"{variable}={value}" for variable, value in env.items()]
+    if client == "claude-code":
+        words = ["claude", "mcp", "add", "--scope", "user", *[w for f in flags for w in ("--env", f)], name, "--", *command]
+    elif client == "codex":
+        words = ["codex", "mcp", "add", name, *[w for f in flags for w in ("--env", f)], "--", *command]
+    else:  # opencode: its add command takes no env values
+        words = ["opencode", "mcp", "add", name, "--", *command]
+    print(_command_line(words))
+    if env:
+        where = "the --env values in this command" if client != "opencode" else \
+            f"the env value{'s' if len(env) > 1 else ''} ({', '.join(env)}) in OpenCode's config afterwards"
+        print(f"Replace the placeholders: {where}. PlumbBridge never writes a secret.", file=sys.stderr)
+    print("Run this command yourself; PlumbBridge does not run it.", file=sys.stderr)
+    return 0
+
+
+def _skill(action: str) -> int:
+    if action == "path":
+        print(SKILL)
+        return 0
+    target = Path.home() / ".claude" / "skills" / "plumbbridge" / "SKILL.md"
+    _write(target, SKILL.read_text(encoding="utf-8"))
+    print(f"Installed the PlumbBridge skill to {target}")
+    print("Claude Code loads it in new sessions. For Claude.ai or Claude Desktop, zip the folder of "
+          "`plumbbridge skill path` and upload it under Settings > Capabilities > Skills.")
+    return 0
 
 
 if __name__ == "__main__":
