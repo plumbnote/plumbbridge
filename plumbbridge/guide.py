@@ -5,7 +5,10 @@ In a terminal it shows one step at a time (Enter: next, b: back, ?: keys, q: qui
 """
 from __future__ import annotations
 
-from typing import Callable, Dict, List, Tuple
+import re
+from typing import Callable, Dict, List, Optional, Tuple
+
+from .style import Style, out
 
 # topic -> (title, [(step title, text)]). Every command shown here exists and is tested to run.
 TOPICS: Dict[str, Tuple[str, List[Tuple[str, str]]]] = {
@@ -19,7 +22,7 @@ TOPICS: Dict[str, Tuple[str, List[Tuple[str, str]]]] = {
          "(write operations are opt-in) or skipped, and why. Exit 1 means some were skipped."),
         ("Check a description and keep a report",
          "  plumbbridge check openapi.json --format html --out report.html\n\nThe same findings as a report: "
-         "--format markdown, json, junit or html."),
+         "--format text (the terminal default), markdown, json, junit or html."),
         ("Next", "  plumbbridge guide bridge     bridge your own API\n  plumbbridge guide connect    connect an agent"),
     ]),
     "bridge": ("Bridge your own API's OpenAPI description", [
@@ -61,38 +64,75 @@ TOPICS: Dict[str, Tuple[str, List[Tuple[str, str]]]] = {
 KEYS = "Enter: next   b: back   ?: these keys   q: quit"
 
 
-def topics() -> str:
+def _look(write: Callable[[str], None]) -> Style:
+    """Colour only when writing to the terminal's stdout; tests and other writers get plain text."""
+    return out() if write is print else Style.plain()
+
+
+def topics(look: Optional[Style] = None) -> str:
+    look = look or Style.plain()
     width = max(map(len, TOPICS))
-    return "\n".join(["Guided walkthroughs. Run one with: plumbbridge guide TOPIC", ""]
-                     + [f"  {name.ljust(width)}  {title}" for name, (title, _) in TOPICS.items()])
+    return "\n".join([look.heading("Guided walkthroughs"),
+                      f"Run one with: {look.command('plumbbridge guide TOPIC')}", ""]
+                     + [f"  {look.paint(name.ljust(width), 'accent', bold=True)}  {title}"
+                        for name, (title, _) in TOPICS.items()])
 
 
-def _step(topic: str, index: int) -> str:
+def _text(text: str, look: Style) -> str:
+    """Commands in the accent colour, a trailing comment muted."""
+    lines = []
+    for line in text.split("\n"):
+        command = re.match(r"^(  )(plumbbridge \S.*?|      \S.*?)(\s{2,}\S.*)?$", line)
+        if command and (command.group(2).startswith("plumbbridge") or (lines and "\\" in lines[-1])):
+            line = command.group(1) + look.command(command.group(2)) + look.paint(command.group(3) or "", "muted")
+        lines.append(line)
+    return "\n".join(lines)
+
+
+def _title(text: str, look: Style) -> str:
+    return text if not look.color else f"{look.heading(text)}\n{look.rule(len(text))}"
+
+
+def _step(topic: str, index: int, look: Optional[Style] = None) -> str:
+    look = look or Style.plain()
     title, steps = TOPICS[topic]
     heading, text = steps[index]
-    return f"\n[{index + 1}/{len(steps)}] {heading}\n\n{text}\n"
+    counter = f"[{index + 1}/{len(steps)}]"
+    if look.color:
+        counter = look.paint(f"Step {index + 1} of {len(steps)}" + (" ·" if look.unicode else " |"), "muted")
+    return f"\n{counter} {look.bold(heading)}\n\n{_text(text, look)}\n"
+
+
+def _keys(look: Style) -> str:
+    if not look.color:
+        return KEYS
+    sep = look.paint(" · " if look.unicode else " | ", "muted")
+    return sep.join(f"{look.bold(k)} {look.paint(v, 'muted')}"
+                    for k, v in (("Enter", "next"), ("b", "back"), ("?", "these keys"), ("q", "quit")))
 
 
 def print_all(topic: str, write: Callable[[str], None] = print) -> None:
-    write(TOPICS[topic][0])
+    look = _look(write)
+    write(_title(TOPICS[topic][0], look))
     for index in range(len(TOPICS[topic][1])):
-        write(_step(topic, index))
+        write(_step(topic, index, look))
 
 
 def walk(topic: str, read: Callable[[str], str] = input, write: Callable[[str], None] = print) -> None:
     """One step at a time; read() returns the key line the user typed."""
+    look = _look(write)
     title, steps = TOPICS[topic]
-    write(f"{title}\n({KEYS})")
+    write(f"{_title(title, look)}\n" + (_keys(look) if look.color else f"({KEYS})"))
     index = 0
     while True:
-        write(_step(topic, index))
+        write(_step(topic, index, look))
         while True:
             try:
-                key = read("> ").strip().lower()
+                key = read(look.paint("> ", "accent", bold=True)).strip().lower()
             except EOFError:
                 return
             if key in ("?", "h", "help"):
-                write(KEYS)
+                write(_keys(look))
                 continue
             break
         if key in ("q", "quit"):
@@ -100,7 +140,9 @@ def walk(topic: str, read: Callable[[str], str] = input, write: Callable[[str], 
         if key in ("b", "back"):
             index = max(index - 1, 0)
         elif index == len(steps) - 1:
-            write("Done. Other walkthroughs: plumbbridge guide")
+            done = "Done. Other walkthroughs: plumbbridge guide"
+            write(f"{look.paint(look.symbol('ok') + ' Done.', 'success', bold=True)} Other walkthroughs: "
+                  f"{look.command('plumbbridge guide')}" if look.color else done)
             return
         else:
             index += 1

@@ -1424,5 +1424,124 @@ class ActionCommentTests(unittest.TestCase):
         self.assertIn("not a pull request event", out.getvalue())
 
 
+class _Tty(io.StringIO):
+    def __init__(self, encoding="utf-8"):
+        super().__init__()
+        self._encoding = encoding
+
+    @property
+    def encoding(self):
+        return self._encoding
+
+    def isatty(self):
+        return True
+
+
+CLEAN_ENV = {k: v for k, v in os.environ.items()
+             if k not in ("NO_COLOR", "FORCE_COLOR", "CLICOLOR_FORCE", "TERM", "COLORTERM", "PLUMBNOTE_THEME", "COLORFGBG")}
+
+
+class StyleTests(unittest.TestCase):
+    def look(self, stream=None, **env):
+        from plumbbridge.style import Style
+        with mock.patch.dict(os.environ, dict(CLEAN_ENV, **env), clear=True), \
+                mock.patch("plumbbridge.style._windows_vt", return_value=True):  # a fake TTY has no console handle
+            return Style(stream if stream is not None else _Tty())
+
+    def test_colour_only_on_a_terminal_and_switches_win(self):
+        self.assertTrue(self.look().color)
+        self.assertFalse(self.look(io.StringIO()).color)
+        self.assertFalse(self.look(NO_COLOR="1").color)
+        self.assertFalse(self.look(NO_COLOR="1", FORCE_COLOR="1").color)
+        self.assertFalse(self.look(TERM="dumb").color)
+        self.assertTrue(self.look(io.StringIO(), FORCE_COLOR="1").color)
+        self.assertTrue(self.look(io.StringIO(), CLICOLOR_FORCE="1").color)
+        self.assertFalse(self.look(io.StringIO(), FORCE_COLOR="0").color)
+
+    def test_plain_text_has_no_escapes(self):
+        look = self.look(io.StringIO())
+        self.assertEqual(look.paint("x", "accent"), "x")
+        self.assertEqual(look.error("bad", "try --help"), "plumbbridge: error: bad try --help")
+        self.assertNotIn("\033", "".join(look.table([[("a", "success"), "bb"], ["ccc", "d"]])))
+
+    def test_truecolor_uses_the_family_tokens(self):
+        from plumbbridge.style import TOKENS
+        dark = self.look(COLORTERM="truecolor").paint("x", "accent")
+        self.assertIn("38;2;94;234;212", dark)  # #5eead4
+        self.assertEqual(TOKENS["accent"], ("#5eead4", "#0f766e"))
+        light = self.look(COLORTERM="truecolor", PLUMBNOTE_THEME="light").paint("x", "accent")
+        self.assertIn("38;2;15;118;110", light)  # #0f766e
+        self.assertIn("\033[36m", self.look().paint("x", "accent"))  # 16 colours otherwise
+
+    def test_symbols_fall_back_to_ascii(self):
+        self.assertEqual(self.look().symbol("ok"), "\u2713")
+        self.assertEqual(self.look(_Tty("ascii")).symbol("ok"), "+")
+        self.assertEqual(self.look(_Tty("ascii")).symbol("arrow"), "->")
+
+    def test_table_aligns_on_the_visible_text(self):
+        import re
+        rows = self.look().table([[("ok", "success"), "GET", "/a", "long last cell"], ["fail", "POST", "/bb", "x"]])
+        plain = [re.sub("\033\\[[0-9;]*m", "", r) for r in rows]
+        self.assertEqual(plain, ["ok    GET   /a   long last cell", "fail  POST  /bb  x"])
+
+
+class TerminalOutputTests(unittest.TestCase):
+    def run_cli(self, *args, color=False, stdin=b""):
+        env = dict(CLEAN_ENV, PYTHONIOENCODING="utf-8", COLUMNS="100")
+        if color:
+            env.update(FORCE_COLOR="1", COLORTERM="truecolor")
+        return subprocess.run([sys.executable, "-m", "plumbbridge", *args], input=stdin, capture_output=True,
+                              cwd=str(ROOT), timeout=60, env=env)
+
+    def test_plain_tools_report_and_errors_keep_their_words(self):
+        done = self.run_cli("tools", FIXTURE)
+        self.assertIn(b"exposed      GET /stock/{sku} -> lookup_stock(sku, warehouse?)", done.stderr)
+        self.assertNotIn(b"\033", done.stderr + done.stdout)
+        done = self.run_cli("serve", FIXTURE, "--header-env", "X=Y")
+        self.assertEqual(done.returncode, 2)
+        self.assertIn(b"plumbbridge: error: --header-env needs --base-url", done.stderr)
+
+    def test_colour_tools_report_and_error_layout(self):
+        done = self.run_cli("tools", FIXTURE, color=True)
+        self.assertIn("\u2713".encode(), done.stderr)
+        self.assertIn(b"1 exposed", done.stderr)
+        json.loads(done.stdout)  # stdout stays the tool JSON
+        done = self.run_cli("tools", FIXTURE, "--nope", color=True)
+        self.assertEqual(done.returncode, 2)
+        self.assertIn("\u2717".encode(), done.stderr)
+        self.assertIn(b"Run plumbbridge --help", done.stderr)
+
+    def test_help_is_plain_when_piped_and_styled_when_forced(self):
+        plain = self.run_cli("--help").stdout
+        self.assertNotIn(b"\033", plain)
+        self.assertIn(b"commands:", plain)
+        self.assertNotIn(b"\n  COMMAND\n", plain)
+        self.assertIn(b"\033[1m", self.run_cli("--help", color=True).stdout)
+
+    def test_serve_stdout_is_json_rpc_only_with_colour_forced(self):
+        done = self.run_cli("serve", FIXTURE, "--base-url", "http://127.0.0.1:1", color=True,
+                            stdin=(json.dumps(rpc(1, "initialize", {"protocolVersion": "2025-06-18"})) + "\n"
+                                   + json.dumps(rpc(2, "tools/list")) + "\n").encode())
+        self.assertEqual([json.loads(line)["id"] for line in done.stdout.splitlines()], [1, 2])
+        self.assertNotIn(b"\033", done.stdout)
+        self.assertIn(b"\033", done.stderr)  # the startup line is styled, on stderr
+
+    def test_check_text_on_a_terminal_and_markdown_when_piped(self):
+        spec = str(ROOT / "examples" / "check-report" / "openapi.json")
+        self.assertTrue(self.run_cli("check", spec).stdout.startswith(b"## PlumbBridge check"))
+        text = self.run_cli("check", spec, "--format", "text", color=True).stdout.decode("utf-8")
+        self.assertIn("FAIL", text)
+        self.assertIn("Skipped", text)
+        self.assertIn("is used twice", text)
+        plain = self.run_cli("check", spec, "--format", "text").stdout
+        self.assertNotIn(b"\033", plain)
+
+    def test_guide_is_styled_only_on_print(self):
+        lines = []
+        guide.walk("start", read=lambda prompt: "q", write=lines.append)
+        self.assertTrue(lines)
+        self.assertNotIn("\033", "".join(lines))
+
+
 if __name__ == "__main__":
     unittest.main()

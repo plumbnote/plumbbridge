@@ -66,7 +66,7 @@ that, put PlumbGate's `mcp-proxy` in front (see the PlumbBridge README).
 | `tools` | `plumbbridge tools openapi.json --tool lookup_stock` |
 | `config` | `plumbbridge config openapi.json --base-url https://api.example.com --client cursor` |
 | `serve` | `plumbbridge serve openapi.json --base-url https://api.example.com` (started by the client) |
-| `check` | `plumbbridge check openapi.json --format junit --out plumbbridge.xml` (also markdown, json, html) |
+| `check` | `plumbbridge check openapi.json --format junit --out plumbbridge.xml` (also text, markdown, json, html; text is the default in a terminal) |
 | `guide` | `plumbbridge guide start` (step-by-step walkthroughs) |
 | `skill` | `plumbbridge skill install` |
 | `update-check` | `plumbbridge update-check` (`--off` to stop the daily background check) |

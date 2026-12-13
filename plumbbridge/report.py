@@ -3,13 +3,15 @@ from __future__ import annotations
 
 import html
 import json
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 from xml.sax.saxutils import escape, quoteattr
 
 from . import __version__
 from .openapi import Operation
+from .style import Style
 
 FORMATS = ("markdown", "json", "junit", "html")
+TERMINAL = "text"  # the default when stdout is a terminal: aligned, with symbols and colour
 MANY_TOOLS = 40  # above this, agents choose tools less accurately and the definitions cost many tokens
 
 
@@ -96,7 +98,41 @@ th{{background:#f3f3f6}}.PASS{{color:#11643a}}.FAIL{{color:#a3121f}}.warn{{color
 """
 
 
-def render(data: Dict[str, Any], fmt: str) -> str:
+def text(data: Dict[str, Any], look: Style) -> str:
+    """The report for a terminal. Same findings as the other formats."""
+    s = data["summary"]
+    sep = " · " if look.unicode else " | "
+    title = f"PlumbBridge check{sep}{data['title'] or data['spec']}"
+    verdict = (look.paint(f"{look.symbol('ok')} PASS", "success", bold=True) if data["passed"]
+               else look.paint(f"{look.symbol('fail')} FAIL", "danger", bold=True))
+    lines = [look.heading(title), look.paint(sep.join(filter(None, (
+        data["spec"], data["openapi"] and f"OpenAPI {data['openapi']}", f"PlumbBridge {data['version']}"))), "muted"),
+        look.rule(min(max(len(title), 40), 72)),
+        f"{verdict}  {s['tools']} of {s['operations']} operations became tools, "
+        f"{look.paint(str(s['exposed']) + ' exposed', 'success')}, "
+        + (look.paint(f"{s['skipped']} skipped", "danger") if s["skipped"] else "0 skipped"), ""]
+    if data["operations"]:
+        rows = [[(look.symbol("ok" if r["exposed"] else "off"), "success" if r["exposed"] else "muted"),
+                 (r["signature"], "accent" if r["exposed"] else None), (r["method"], "bold"), r["path"],
+                 ("exposed", "success") if r["exposed"] else (f"held back: add --tool {r['name']}", "muted")]
+                for r in data["operations"]]
+        lines.append(look.bold("Tools"))
+        for row, line in zip(data["operations"], look.table(rows, indent="  ")):
+            lines.append(line)
+            lines += [f"       {look.paint(look.symbol('note') + ' ' + note, 'muted')}" for note in row["notes"]]
+        lines.append("")
+    if data["skipped"]:
+        lines.append(look.bold("Skipped"))
+        lines += look.table([[(look.symbol("fail"), "danger"), (p["operation"], "bold"), (p.get("reason", ""), "danger")]
+                             for p in data["skipped"]], indent="  ")
+        lines.append("")
+    lines += [f"{look.paint(look.symbol('warn') + ' warning', 'warning', bold=True)} {w}" for w in data["warnings"]]
+    return "\n".join(lines).rstrip() + "\n"
+
+
+def render(data: Dict[str, Any], fmt: str, look: Optional[Style] = None) -> str:
+    if fmt == TERMINAL:
+        return text(data, look or Style.plain())
     if fmt == "json":
         return json.dumps(data, indent=2) + "\n"
     return {"markdown": markdown, "junit": junit, "html": html_page}[fmt](data)

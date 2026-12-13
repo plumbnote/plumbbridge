@@ -76,6 +76,12 @@ The Claude Code plugin needs `uvx` ([uv](https://docs.astral.sh/uv/)) and the en
 The daily update check found a newer release. Turn it off with `plumbbridge update-check --off` or
 `PLUMBBRIDGE_NO_UPDATE_CHECK=1`. See [Privacy](PRIVACY.md).
 
+## Colours look wrong, or I want plain text
+
+Output is coloured only on a terminal. `NO_COLOR=1` turns colour off, `FORCE_COLOR=1` turns it on
+when piped, and `PLUMBNOTE_THEME=light` or `dark` picks the palette if your terminal background is not
+detected. `serve` writes only JSON-RPC to stdout whatever these are set to.
+
 ## Still stuck
 
 See [SUPPORT.md](https://github.com/plumbnote/plumbbridge/blob/main/SUPPORT.md).

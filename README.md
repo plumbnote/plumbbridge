@@ -205,7 +205,7 @@ Credentials are only sent to a host you name yourself: `--header-env` without `-
 
 When the agent calls a tool, PlumbBridge checks the arguments against the input schema, builds the request from the operation's method and path template, and returns `HTTP <status>`, the `Content-Type`, `Location` and `Retry-After` headers when present, and the response body as text (decoded with the response's charset; a non-text body is summarised as `[<n> bytes of <type>]`). Tool definitions carry a `title` and `annotations` (`readOnlyHint` for GET and HEAD, `destructiveHint` for DELETE), and the description ends with the method and path. Bad arguments are rejected before any request is sent. API errors, redirects and network failures come back as tool errors the agent can read.
 
-**4. Check it in CI.** `plumbbridge check` writes the same findings as a report, in Markdown, JSON, JUnit XML or HTML, and exits `1` when an operation was skipped:
+**4. Check it in CI.** `plumbbridge check` writes the same findings as a report, in Markdown, JSON, JUnit XML or HTML (in a terminal, a coloured summary), and exits `1` when an operation was skipped:
 
 ```sh
 plumbbridge check openapi.json --format junit --out plumbbridge.xml
