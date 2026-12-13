@@ -4,6 +4,11 @@
 
 PlumbBridge turns the operations in an OpenAPI description into tools an agent can call, served as a local MCP server.
 
+**[Website and docs](https://plumbnote.github.io/plumbbridge/)** · [Quickstart](docs/QUICKSTART.md) · [Connect your agent](docs/CONNECT_YOUR_AGENT.md) · [Claude Code plugin](#claude-code-plugin) · [GitHub Action](docs/GITHUB_ACTION.md) · [Examples](examples/) · [Troubleshooting](docs/TROUBLESHOOTING.md) · [Privacy](docs/PRIVACY.md)
+
+<!-- The MCP Registry reads the next line to confirm this PyPI package belongs to io.github.plumbnote/plumbbridge. -->
+mcp-name: io.github.plumbnote/plumbbridge
+
 ## Install
 
 ```powershell
@@ -111,7 +116,7 @@ One command per client, shown with the warehouse sample from the demo (use your 
 
 Writing keeps every other server and setting, saves a `.bak` copy first, and refuses (exit `2`, nothing changed) a file that is not valid JSON; running it twice gives the same file. Add `--print` to see the JSON without writing. Restart the client afterwards. With `--header-env`, the entry holds a placeholder such as `"WAREHOUSE_AUTH": "<value of the Authorization header>"`: fill in the real value in the client's config (or in the printed command) yourself. PlumbBridge never reads or writes a secret.
 
-OpenCode's `mcp add` takes no environment values, so with `--header-env` set the variable by hand in `opencode.json` (`~/.config/opencode/opencode.json`, or the project's) under `environment`:
+OpenCode's `mcp add` takes no environment values ([docs/OPENCODE.md](docs/OPENCODE.md)), so with `--header-env` set the variable by hand in `opencode.json` (`~/.config/opencode/opencode.json`, or the project's) under `environment`:
 
 ```json
 {
@@ -128,6 +133,21 @@ OpenCode's `mcp add` takes no environment values, so with `--header-env` set the
 ```
 
 The tools are your API's operations, one per `operationId` (`lookup_stock` for the sample), GET and HEAD only unless you name others with `--tool`. Check them first with `plumbbridge tools warehouse.json`.
+
+### Claude Code plugin
+
+This repository is a Claude Code plugin marketplace. In Claude Code:
+
+```text
+/plugin marketplace add plumbnote/plumbbridge
+/plugin install plumbbridge@plumbbridge
+```
+
+It installs the PlumbBridge skill and an MCP server that runs `uvx plumbbridge serve "$PLUMBBRIDGE_SPEC" --base-url "$PLUMBBRIDGE_BASE_URL"` (set both before starting Claude Code; needs [uv](https://docs.astral.sh/uv/)). It exposes read-only operations and sends no credentials: for `--tool` or `--header-env`, use `plumbbridge config ... --client claude-code` above instead. Files: [plugins/plumbbridge](plugins/plumbbridge), details in [docs/CONNECT_YOUR_AGENT.md](docs/CONNECT_YOUR_AGENT.md).
+
+### What the agent gets
+
+Besides one tool per exposed operation, the server offers the resources `plumbbridge://guide` (each tool, its arguments, how results and errors look) and `plumbbridge://spec` (the description), the prompts `explore_api`, `plan_call` and `explain_error`, `instructions` in its `initialize` reply, and a read-only `plumbbridge_get_reference` tool with the same text for clients that only support tools. See [docs/MCP.md](docs/MCP.md). It is described for the [MCP Registry](https://registry.modelcontextprotocol.io) as `io.github.plumbnote/plumbbridge` ([server.json](server.json)).
 
 Skill: `plumbbridge skill install` teaches Claude Code when and how to use PlumbBridge (`~/.claude/skills/plumbbridge/SKILL.md`). For Claude.ai or Claude Desktop, zip the folder that `plumbbridge skill path` prints and upload it as a skill.
 
@@ -185,6 +205,22 @@ Credentials are only sent to a host you name yourself: `--header-env` without `-
 
 When the agent calls a tool, PlumbBridge checks the arguments against the input schema, builds the request from the operation's method and path template, and returns `HTTP <status>`, the `Content-Type`, `Location` and `Retry-After` headers when present, and the response body as text (decoded with the response's charset; a non-text body is summarised as `[<n> bytes of <type>]`). Tool definitions carry a `title` and `annotations` (`readOnlyHint` for GET and HEAD, `destructiveHint` for DELETE), and the description ends with the method and path. Bad arguments are rejected before any request is sent. API errors, redirects and network failures come back as tool errors the agent can read.
 
+**4. Check it in CI.** `plumbbridge check` writes the same findings as a report, in Markdown, JSON, JUnit XML or HTML, and exits `1` when an operation was skipped:
+
+```sh
+plumbbridge check openapi.json --format junit --out plumbbridge.xml
+```
+
+The [GitHub Action](docs/GITHUB_ACTION.md) runs it on every pull request, writes the job summary, uploads all four reports and comments on the pull request:
+
+```yaml
+- uses: plumbnote/plumbbridge@main
+  with:
+    spec: openapi.json
+```
+
+**Walkthroughs.** `plumbbridge guide` lists step-by-step walkthroughs (`start`, `bridge`, `connect`). In a terminal they go one step at a time: Enter for the next step, `b` back, `?` for the keys, `q` to quit. More in [docs/](docs/) and [examples/](examples/).
+
 ## Put PlumbGate in front
 
 PlumbBridge has no per-call approval of its own. [PlumbGate](https://github.com/plumbnote/plumbgate)'s `mcp-proxy` adds one: it sits between the MCP client and `plumbbridge serve`, evaluates each `tools/call` against a policy, forwards allowed calls, refuses denied ones and holds the rest for a human, writing every decision to an audit log.
@@ -227,6 +263,8 @@ The same table in every Plumb app:
 
 In PlumbBridge:
 
+- `check` exits like `tools`: `0` when every operation became a tool, `1` when some were skipped (the report says why).
+- `guide` and `update-check --on`/`--off` exit `0`; `update-check` exits `3` when GitHub cannot be reached.
 - `tools` exits `0` when every operation in the description became a tool, and `1` when some were skipped (the `skipped` lines on stderr say why; the JSON for the others is still printed).
 - `demo` exits `0` when it ran end to end.
 - `serve` exits `0` when the client closes its input, which is the normal way an MCP client stops it.
@@ -238,7 +276,7 @@ In PlumbBridge:
 
 ## Status
 
-PlumbBridge is for developers who want an agent to use an existing HTTP API without writing a tool wrapper per endpoint. Standard-library Python, no dependencies, nothing leaves your machine except the API calls you configure.
+PlumbBridge is for developers who want an agent to use an existing HTTP API without writing a tool wrapper per endpoint. Standard-library Python, no dependencies, nothing leaves your machine except the API calls you configure and a daily update check you can turn off ([docs/PRIVACY.md](docs/PRIVACY.md)).
 
 > **Status: early (0.1.0).** The workflow above works and is tested. It has been exercised against the bundled sample and local test servers, not yet against large public API descriptions or a range of MCP clients. See [Limits](#limits).
 
@@ -253,7 +291,7 @@ PlumbBridge is for developers who want an agent to use an existing HTTP API with
 - `trace` and the other write methods are only exposed when named with `--tool`.
 - Argument checking covers type (including type lists), enum, required fields, properties and array items. It is not a full JSON Schema validator.
 - Authentication is static headers from environment variables, sent on every request. `securitySchemes` and `security` in the description are ignored: an API key that must go in the query or a cookie cannot be supplied, and the header is also sent to operations marked `security: []`. No OAuth flows.
-- MCP over stdio only, tools only. Protocol versions 2024-11-05, 2025-03-26 (including JSON-RPC batches), 2025-06-18 and 2025-11-25. Up to four tool calls run at once, so `ping` is answered during a slow call, and `notifications/cancelled` drops the answer to a cancelled call (the HTTP request itself still completes). At most 16 tool calls can be running or waiting; a further call gets a JSON-RPC error (`-32000`) until one is answered, and a call that reuses the id of one still in progress gets `-32600`. When the input closes, calls already received are finished and answered before the server exits. Tool calls inside a batch run one after another and cannot be cancelled. Tested with the project's own protocol tests, and driven once by hand with the official `mcp` Python SDK client 1.16.0 (initialize, `tools/list`, `tools/call`, `ping`, ten concurrent calls; it agreed on 2025-06-18). Not yet tested with desktop MCP clients.
+- MCP over stdio only: tools, plus the reference resources and prompts described above. Protocol versions 2024-11-05, 2025-03-26 (including JSON-RPC batches), 2025-06-18 and 2025-11-25. Up to four tool calls run at once, so `ping` is answered during a slow call, and `notifications/cancelled` drops the answer to a cancelled call (the HTTP request itself still completes). At most 16 tool calls can be running or waiting; a further call gets a JSON-RPC error (`-32000`) until one is answered, and a call that reuses the id of one still in progress gets `-32600`. When the input closes, calls already received are finished and answered before the server exits. Tool calls inside a batch run one after another and cannot be cancelled. Tested with the project's own protocol tests, and driven once by hand with the official `mcp` Python SDK client 1.16.0 (initialize, `tools/list`, `tools/call`, `ping`, ten concurrent calls; it agreed on 2025-06-18). Not yet tested with desktop MCP clients.
 - Responses are returned as text and cut at 1 MB. `--timeout` limits each network operation and the time to read the whole body; it does not cap DNS resolution or a server that sends its headers very slowly.
 
 ## Roadmap
@@ -268,7 +306,11 @@ PlumbBridge is for developers who want an agent to use an existing HTTP API with
 python -m unittest discover -s tests -v
 ```
 
-See [CONTRIBUTING.md](CONTRIBUTING.md), [SECURITY.md](SECURITY.md) and [CHANGELOG.md](CHANGELOG.md). Released under the [MIT licence](LICENSE).
+See [CONTRIBUTING.md](CONTRIBUTING.md), [SECURITY.md](SECURITY.md), [SUPPORT.md](SUPPORT.md), [ROADMAP.md](ROADMAP.md), [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) and [CHANGELOG.md](CHANGELOG.md). Benchmark: [docs/BENCHMARK.md](docs/BENCHMARK.md) (`python benchmarks/bench.py`).
+
+### Update check
+
+Once a day at most, in the background, PlumbBridge asks the GitHub API whether a newer release exists and mentions one on stderr (never on stdout, so `serve`'s MCP stream is untouched). It never delays a command and downloads nothing. It is off when `PLUMBBRIDGE_NO_UPDATE_CHECK=1` or `CI` is set, or after `plumbbridge update-check --off`; `plumbbridge update-check` asks right away. Released under the [MIT licence](LICENSE).
 
 ## More from Plumbnote
 

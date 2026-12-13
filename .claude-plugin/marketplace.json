@@ -1,5 +1,5 @@
 {
-  "name": "plumbnote",
+  "name": "plumbbridge",
   "owner": { "name": "Plumbnote" },
   "metadata": { "description": "Plumbnote's open-source developer tools for AI agents" },
   "plugins": [

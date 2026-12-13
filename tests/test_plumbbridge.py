@@ -1307,5 +1307,122 @@ class UpdaterTests(unittest.TestCase):
             handler.redirect_request(None, None, 302, "", {}, "https://evil.example/x")
 
 
+class ExampleTests(unittest.TestCase):
+    """Every command in examples/*/README.md really runs."""
+
+    def run_cmd(self, *argv):
+        return subprocess.run([sys.executable, *argv], capture_output=True, text=True, cwd=str(ROOT), timeout=60)
+
+    def test_warehouse_example_is_the_bundled_sample_and_runs(self):
+        self.assertEqual(load(str(ROOT / "examples" / "warehouse" / "warehouse.json")), load(FIXTURE))
+        done = self.run_cmd("-m", "plumbbridge", "tools", "examples/warehouse/warehouse.json",
+                            "--tool", "lookup_stock", "--tool", "reserve_stock")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual([t["name"] for t in json.loads(done.stdout)], ["lookup_stock", "reserve_stock"])
+
+    def test_notes_api_example_runs_end_to_end(self):
+        done = self.run_cmd("examples/notes-api/run.py")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        for expected in ("`create_note(body)`: POST /notes (changes data)", "Goal: note that A-100 is low",
+                         "list_notes, get_note, create_note, plumbbridge_get_reference", "HTTP 201 Created",
+                         '"text": "A-100 is low"', "[isError] HTTP 404 Not Found"):
+            self.assertIn(expected, done.stdout)
+
+    def test_check_report_example_reports_its_problems(self):
+        with tempfile.TemporaryDirectory() as folder:
+            out = str(Path(folder) / "report.html")
+            done = self.run_cmd("-m", "plumbbridge", "check", "examples/check-report/openapi.json", "--format", "html",
+                                "--out", out)
+            self.assertEqual(done.returncode, 1, done.stderr)
+            page = Path(out).read_text(encoding="utf-8")
+        self.assertIn("is used twice", page)
+        self.assertIn("required header parameter", page)
+        self.assertIn("optional header parameter", page)
+
+
+class DistributionTests(unittest.TestCase):
+    """server.json, the plugin and the marketplace entry agree with the package."""
+
+    def read(self, *parts):
+        return json.loads((ROOT.joinpath(*parts)).read_text(encoding="utf-8"))
+
+    def test_registry_entry_and_readme_marker(self):
+        server = self.read("server.json")
+        self.assertEqual(server["name"], "io.github.plumbnote/plumbbridge")
+        self.assertEqual(server["version"], __version__)
+        package = server["packages"][0]
+        self.assertEqual((package["registryType"], package["identifier"], package["version"]),
+                         ("pypi", "plumbbridge", __version__))
+        self.assertEqual(package["packageArguments"][0]["value"], "serve")
+        self.assertIn("mcp-name: io.github.plumbnote/plumbbridge", (ROOT / "README.md").read_text(encoding="utf-8"))
+
+    def test_plugin_wraps_the_packaged_skill_and_serves(self):
+        plugin = ROOT / "plugins" / "plumbbridge"
+        for manifest in (self.read("plugins", "plumbbridge", "plugin.json"),
+                         self.read("plugins", "plumbbridge", ".claude-plugin", "plugin.json")):
+            self.assertEqual((manifest["name"], manifest["version"]), ("plumbbridge", __version__))
+        self.assertEqual((plugin / "skills" / "plumbbridge" / "SKILL.md").read_text(encoding="utf-8"),
+                         (ROOT / "plumbbridge" / "skill" / "SKILL.md").read_text(encoding="utf-8"))
+        server = self.read("plugins", "plumbbridge", "mcp.json")["mcpServers"]["plumbbridge"]
+        self.assertEqual(server["args"][:2], ["plumbbridge", "serve"])
+        entry = self.read(".claude-plugin", "marketplace.json")["plugins"][0]
+        self.assertTrue((ROOT / entry["source"]).is_dir())
+
+    def test_plugin_server_arguments_work_with_an_empty_base_url(self):
+        # ${PLUMBBRIDGE_BASE_URL:-} expands to "": the description's own server is used
+        args = [FIXTURE if a == "${PLUMBBRIDGE_SPEC}" else "" if a.startswith("${PLUMBBRIDGE_BASE_URL")
+                else a for a in self.read("plugins", "plumbbridge", "mcp.json")["mcpServers"]["plumbbridge"]["args"]]
+        spec_file = Path(tempfile.mkdtemp()) / "api.json"
+        self.addCleanup(lambda: spec_file.unlink())
+        spec_file.write_text(json.dumps(dict(load(FIXTURE), servers=[{"url": "http://127.0.0.1:1"}])), encoding="utf-8")
+        args[args.index(FIXTURE)] = str(spec_file)
+        done = subprocess.run([sys.executable, "-m", *args], input=json.dumps(rpc(1, "ping")).encode() + b"\n",
+                              capture_output=True, cwd=str(ROOT), timeout=30)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIn(b"for http://127.0.0.1:1 on stdio", done.stderr)
+
+
+class ActionCommentTests(unittest.TestCase):
+    def setUp(self):
+        sys.path.insert(0, str(ROOT / "scripts"))
+        self.addCleanup(sys.path.remove, str(ROOT / "scripts"))
+        import action_comment
+        self.module = action_comment
+
+    def fake(self, pages):
+        calls = []
+
+        def request(method, url, body):
+            calls.append((method, url, body))
+            if method == "GET":
+                return 200, pages.pop(0) if pages else []
+            return (200 if method == "PATCH" else 201), {}
+        return request, calls
+
+    def test_posts_once_then_updates_the_same_comment(self):
+        request, calls = self.fake([[{"id": 7, "body": "unrelated"}]])
+        result = self.module.upsert_comment(request, "plumbnote/plumbbridge", 5, "report", "my key")
+        self.assertEqual(result, {"ok": True, "status": 201, "updated": False})
+        self.assertEqual(calls[-1][0], "POST")
+        self.assertTrue(calls[-1][2]["body"].startswith("<!-- plumbbridge-report:my_key -->\nreport"))
+        request, calls = self.fake([[{"id": 9, "body": self.module.marker("my key") + "\nold"}]])
+        result = self.module.upsert_comment(request, "plumbnote/plumbbridge", 5, "new", "my key")
+        self.assertEqual((result["updated"], calls[-1][0]), (True, "PATCH"))
+        self.assertTrue(calls[-1][1].endswith("/issues/comments/9"))
+
+    def test_a_read_only_token_is_reported_not_raised(self):
+        result = self.module.upsert_comment(lambda m, u, b: (403, None), "o/r", 1, "x")
+        self.assertEqual(result, {"ok": False, "status": 403})
+
+    def test_main_skips_events_that_are_not_pull_requests(self):
+        with tempfile.TemporaryDirectory() as folder:
+            event = Path(folder) / "event.json"
+            event.write_text("{}", encoding="utf-8")
+            with mock.patch.dict(os.environ, {"GITHUB_EVENT_PATH": str(event)}), \
+                    contextlib.redirect_stdout(io.StringIO()) as out:
+                self.assertEqual(self.module.main(["report.md"]), 0)
+        self.assertIn("not a pull request event", out.getvalue())
+
+
 if __name__ == "__main__":
     unittest.main()

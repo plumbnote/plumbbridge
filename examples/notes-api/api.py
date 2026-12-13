@@ -49,7 +49,7 @@ def start(port=0):
 
 if __name__ == "__main__":
     api = start(int(sys.argv[1]) if len(sys.argv) > 1 else 8765)
-    print(f"Notes API on http://127.0.0.1:{api.server_port} (Ctrl-C to stop)")
+    print(f"Notes API on http://127.0.0.1:{api.server_port} (Ctrl-C to stop)", flush=True)
     try:
         api.serve_forever()
     except KeyboardInterrupt:
