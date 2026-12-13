@@ -1,0 +1,124 @@
+name: PlumbBridge check
+description: Check which operations of an OpenAPI description become agent tools. Reports in Markdown, JSON, JUnit and HTML.
+author: Plumbnote
+branding:
+  icon: link
+  color: blue
+inputs:
+  spec:
+    description: Path to the OpenAPI 3 description (JSON).
+    required: true
+  tools:
+    description: 'Operation names to expose, separated by spaces or new lines (like --tool). Default: every GET and HEAD operation.'
+    required: false
+    default: ''
+  package:
+    description: 'What pip installs: "plumbbridge" (latest on PyPI), a pinned "plumbbridge==X.Y.Z", or a path such as "." for a checkout.'
+    required: false
+    default: plumbbridge
+  python-version:
+    description: Python to set up with actions/setup-python (3.11 or later). Empty to use the Python already on the runner.
+    required: false
+    default: '3.12'
+  out:
+    description: Directory for report.md, report.json, report.xml (JUnit) and report.html.
+    required: false
+    default: plumbbridge-report
+  summary:
+    description: Add the Markdown report to the job summary.
+    required: false
+    default: 'true'
+  upload:
+    description: Upload the report directory as a workflow artifact.
+    required: false
+    default: 'true'
+  artifact-name:
+    description: Name of the uploaded artifact (also tells several comments on one pull request apart).
+    required: false
+    default: plumbbridge-report
+  comment:
+    description: 'Post or update one results comment on the pull request: "auto" (pull request events only), "true" or "false". Needs pull-requests: write.'
+    required: false
+    default: auto
+  github-token:
+    description: Token used for the pull request comment.
+    required: false
+    default: ${{ github.token }}
+  fail-on-skipped:
+    description: Fail the step when an operation was skipped. Set to false to only report.
+    required: false
+    default: 'true'
+outputs:
+  passed:
+    description: '"true" when every operation became a tool.'
+    value: ${{ steps.run.outputs.passed }}
+  exit-code:
+    description: 0 every operation became a tool, 1 some were skipped, 2 invalid input.
+    value: ${{ steps.run.outputs.exit-code }}
+  report-dir:
+    description: Directory containing the reports.
+    value: ${{ inputs.out }}
+runs:
+  using: composite
+  steps:
+    - if: inputs.python-version != ''
+      uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+      with:
+        python-version: ${{ inputs.python-version }}
+    - name: Install PlumbBridge
+      shell: bash
+      env:
+        PB_PACKAGE: ${{ inputs.package }}
+      run: |
+        python -m pip install --disable-pip-version-check --quiet "$PB_PACKAGE"
+        if ! python -m plumbbridge check --help > /dev/null 2>&1; then
+          echo "::error title=PlumbBridge::The installed PlumbBridge ($(python -m plumbbridge --version)) has no check command. It is in the first release after 0.1.0; until then use package: git+https://github.com/plumbnote/plumbbridge.git"
+          exit 2
+        fi
+        python -m plumbbridge --version
+    - name: Check the description
+      id: run
+      shell: bash
+      env:
+        PB_SPEC: ${{ inputs.spec }}
+        PB_TOOLS: ${{ inputs.tools }}
+        PB_OUT: ${{ inputs.out }}
+        PB_SUMMARY: ${{ inputs.summary }}
+        PLUMBBRIDGE_NO_UPDATE_CHECK: '1'
+      run: |
+        args=(check "$PB_SPEC")
+        for tool in $PB_TOOLS; do args+=(--tool "$tool"); done
+        mkdir -p "$PB_OUT"
+        set +e
+        python -m plumbbridge "${args[@]}" --format markdown --out "$PB_OUT/report.md"
+        code=$?
+        if [ "$code" -le 1 ]; then
+          python -m plumbbridge "${args[@]}" --format json --out "$PB_OUT/report.json"
+          python -m plumbbridge "${args[@]}" --format junit --out "$PB_OUT/report.xml"
+          python -m plumbbridge "${args[@]}" --format html --out "$PB_OUT/report.html"
+        fi
+        set -e
+        echo "exit-code=$code" >> "$GITHUB_OUTPUT"
+        if [ "$code" -eq 0 ]; then echo "passed=true" >> "$GITHUB_OUTPUT"; else echo "passed=false" >> "$GITHUB_OUTPUT"; fi
+        if [ "$PB_SUMMARY" = "true" ] && [ -f "$PB_OUT/report.md" ]; then cat "$PB_OUT/report.md" >> "$GITHUB_STEP_SUMMARY"; fi
+        if [ "$code" -eq 1 ]; then echo "::error title=PlumbBridge::Some operations of $PB_SPEC cannot become tools. See the job summary or the report artifact."; fi
+        exit 0
+    - name: Comment on the pull request
+      if: always() && steps.run.outputs.exit-code != '2' && (inputs.comment == 'true' || (inputs.comment == 'auto' && (github.event_name == 'pull_request' || github.event_name == 'pull_request_target')))
+      shell: bash
+      env:
+        GITHUB_TOKEN: ${{ inputs.github-token }}
+        PB_OUT: ${{ inputs.out }}
+        PB_KEY: ${{ inputs.artifact-name }}
+      run: python "$GITHUB_ACTION_PATH/scripts/action_comment.py" "$PB_OUT/report.md" "$PB_KEY"
+    - name: Upload the reports
+      if: always() && inputs.upload == 'true'
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: ${{ inputs.artifact-name }}
+        path: ${{ inputs.out }}
+        if-no-files-found: ignore
+    - name: Fail on skipped operations
+      if: steps.run.outputs.exit-code == '2' || (steps.run.outputs.exit-code == '1' && inputs.fail-on-skipped == 'true')
+      shell: bash
+      run: exit ${{ steps.run.outputs.exit-code }}

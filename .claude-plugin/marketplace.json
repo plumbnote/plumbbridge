@@ -1,0 +1,13 @@
+{
+  "name": "plumbbridge",
+  "owner": { "name": "Plumbnote" },
+  "metadata": { "description": "Plumbnote's open-source developer tools for AI agents" },
+  "plugins": [
+    {
+      "name": "plumbbridge",
+      "source": "./plugins/plumbbridge",
+      "description": "Turn an HTTP API's OpenAPI description into MCP tools an agent can call.",
+      "category": "development"
+    }
+  ]
+}

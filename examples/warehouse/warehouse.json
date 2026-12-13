@@ -1,0 +1,77 @@
+{
+  "openapi": "3.0.3",
+  "info": {
+    "title": "Warehouse",
+    "version": "1.0"
+  },
+  "paths": {
+    "/stock/{sku}": {
+      "get": {
+        "operationId": "lookup_stock",
+        "summary": "Look up stock by SKU",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Sku"
+          },
+          {
+            "in": "query",
+            "name": "warehouse",
+            "schema": {
+              "type": "string",
+              "enum": ["north", "south"]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Stock level"
+          }
+        }
+      }
+    },
+    "/stock/{sku}/reservations": {
+      "post": {
+        "operationId": "reserve_stock",
+        "summary": "Reserve units of a SKU",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Sku"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "units": {
+                    "type": "integer"
+                  }
+                },
+                "required": ["units"]
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Reservation created"
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "parameters": {
+      "Sku": {
+        "in": "path",
+        "name": "sku",
+        "required": true,
+        "schema": {
+          "type": "string"
+        }
+      }
+    }
+  }
+}

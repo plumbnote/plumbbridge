@@ -1,0 +1,49 @@
+{
+  "openapi": "3.0.3",
+  "info": { "title": "Notes", "version": "1.0" },
+  "servers": [{ "url": "http://127.0.0.1:8765" }],
+  "paths": {
+    "/notes": {
+      "get": {
+        "operationId": "list_notes",
+        "summary": "List notes, newest first",
+        "parameters": [
+          { "name": "tag", "in": "query", "description": "Only notes with this tag", "schema": { "type": "string" } },
+          { "name": "limit", "in": "query", "schema": { "type": "integer" } }
+        ],
+        "responses": { "200": { "description": "The notes" } }
+      },
+      "post": {
+        "operationId": "create_note",
+        "summary": "Create a note",
+        "requestBody": {
+          "required": true,
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/NewNote" } } }
+        },
+        "responses": { "201": { "description": "Created" } }
+      }
+    },
+    "/notes/{id}": {
+      "get": {
+        "operationId": "get_note",
+        "summary": "Read one note",
+        "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "integer" } }],
+        "responses": { "200": { "description": "The note" }, "404": { "description": "No such note" } }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "NewNote": {
+        "type": "object",
+        "required": ["text"],
+        "properties": {
+          "id": { "type": "integer", "readOnly": true },
+          "text": { "type": "string" },
+          "tags": { "type": "array", "items": { "type": "string" } }
+        },
+        "additionalProperties": false
+      }
+    }
+  }
+}

@@ -1,5 +1,14 @@
 # Changelog
 
+## [Unreleased]
+
+- `plumbbridge check SPEC --format markdown|json|junit|html --out FILE`: what a description yields as tools, as a report. Exit 1 when an operation was skipped.
+- GitHub Action (`action.yml`): installs PlumbBridge from PyPI, runs `check`, writes the job summary, uploads the four reports and posts or updates one pull request comment.
+- MCP: the server now answers `resources/list`, `resources/read` (`plumbbridge://guide`, `plumbbridge://spec`, `plumbbridge://examples/warehouse`), `prompts/list` and `prompts/get` (`explore_api`, `plan_call`, `explain_error`), sends `instructions` in its `initialize` reply, and adds a read-only `plumbbridge_get_reference` tool for clients that only support tools.
+- `plumbbridge guide [start|bridge|connect]`: step-by-step walkthroughs (one step at a time in a terminal, with `?` for the keys).
+- Update check: at most daily, in the background, against GitHub releases; stderr only. Off with `PLUMBBRIDGE_NO_UPDATE_CHECK=1`, `CI`, or `plumbbridge update-check --off`.
+- Claude Code plugin (`plugins/plumbbridge`, marketplace in `.claude-plugin/marketplace.json`), MCP Registry entry (`server.json`, published after the PyPI upload), docs site (`docs/`, GitHub Pages), `examples/`, `benchmarks/bench.py`, and SUPPORT, ROADMAP, CODE_OF_CONDUCT, CODEOWNERS and a pull request template.
+
 ## [0.1.0] - Unreleased
 
 First release. PlumbBridge turns the operations in an OpenAPI 3 description (JSON) into tools an agent can call, served as a local MCP server over stdio. Standard-library Python 3.11+, no dependencies.

@@ -1,0 +1,42 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.plumbnote/plumbbridge",
+  "title": "PlumbBridge",
+  "description": "Serve the operations of an OpenAPI description as MCP tools: read-only by default, writes opt-in.",
+  "repository": {
+    "url": "https://github.com/plumbnote/plumbbridge",
+    "source": "github"
+  },
+  "websiteUrl": "https://plumbnote.github.io/plumbbridge/",
+  "version": "0.1.0",
+  "packages": [
+    {
+      "registryType": "pypi",
+      "registryBaseUrl": "https://pypi.org",
+      "identifier": "plumbbridge",
+      "version": "0.1.0",
+      "runtimeHint": "uvx",
+      "transport": {
+        "type": "stdio"
+      },
+      "packageArguments": [
+        {
+          "type": "positional",
+          "value": "serve"
+        },
+        {
+          "type": "positional",
+          "valueHint": "openapi.json",
+          "description": "Path to the OpenAPI 3 description (JSON) whose operations become tools",
+          "isRequired": true
+        },
+        {
+          "type": "named",
+          "name": "--base-url",
+          "description": "API root to call. Default: the first server in the description. Required with --header-env",
+          "isRequired": false
+        }
+      ]
+    }
+  ]
+}

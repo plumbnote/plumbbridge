@@ -1,0 +1,42 @@
+{
+  "openapi": "3.0.3",
+  "info": { "title": "Orders", "version": "2.1" },
+  "servers": [{ "url": "https://orders.example.com/v2" }],
+  "paths": {
+    "/orders": {
+      "get": {
+        "operationId": "list_orders",
+        "summary": "List orders",
+        "parameters": [
+          { "name": "status", "in": "query", "schema": { "type": "string", "enum": ["open", "shipped"] } },
+          { "name": "X-Trace", "in": "header", "schema": { "type": "string" } }
+        ],
+        "responses": { "200": { "description": "Orders" } }
+      },
+      "post": {
+        "operationId": "create_order",
+        "summary": "Create an order",
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object" } } } },
+        "responses": { "201": { "description": "Created" } }
+      }
+    },
+    "/orders/{id}": {
+      "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }],
+      "get": {
+        "operationId": "get_order",
+        "summary": "Read one order",
+        "parameters": [{ "name": "id", "in": "query", "schema": { "type": "string" } }],
+        "responses": { "200": { "description": "The order" } }
+      }
+    },
+    "/orders/{id}/label": {
+      "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }],
+      "get": {
+        "operationId": "get_label",
+        "summary": "Shipping label",
+        "parameters": [{ "name": "X-Account", "in": "header", "required": true, "schema": { "type": "string" } }],
+        "responses": { "200": { "description": "PDF" } }
+      }
+    }
+  }
+}

@@ -31,6 +31,11 @@ class Operation:
     title: str = ""
     notes: List[str] = field(default_factory=list)  # parts of the operation left out of the tool
 
+    def signature(self) -> str:
+        """lookup_stock(sku, warehouse?): the arguments an agent passes, optional ones marked with ?"""
+        required = self.input_schema.get("required", [])
+        return f"{self.name}({', '.join(n if n in required else n + '?' for n in self.input_schema.get('properties', {}))})"
+
     def tool(self) -> Dict[str, Any]:
         tool = {"name": self.name, "description": self.description, "inputSchema": self.input_schema,
                 "annotations": {"readOnlyHint": self.method in READ_ONLY,

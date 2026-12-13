@@ -1,0 +1,40 @@
+{
+  "machine": {
+    "os": "Windows-10-10.0.26300-SP0",
+    "cpu": "13th Gen Intel(R) Core(TM) i7-13700H",
+    "logical_cpus": 20,
+    "python": "3.11.8",
+    "plumbbridge": "0.1.0"
+  },
+  "date": "2026-12-13",
+  "python_startup_ms": {
+    "runs": 20,
+    "median": 393.22,
+    "p95": 429.29,
+    "min": 314.9
+  },
+  "cli_tools_ms": {
+    "runs": 20,
+    "median": 1099.92,
+    "p95": 1191.8,
+    "min": 933.61
+  },
+  "build_1000_ops_ms": {
+    "runs": 10,
+    "median": 24.66,
+    "p95": 31.33,
+    "min": 20.93
+  },
+  "serve_initialize_ms": {
+    "runs": 20,
+    "median": 1089.74,
+    "p95": 1205.93,
+    "min": 994.13
+  },
+  "tool_call_ms": {
+    "runs": 500,
+    "median": 15.02,
+    "p95": 24.68,
+    "min": 1.37
+  }
+}

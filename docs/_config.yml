@@ -1,0 +1,23 @@
+title: PlumbBridge
+description: OpenAPI operations as agent tools, served as a local MCP server.
+theme: minima
+baseurl: /plumbbridge
+url: https://plumbnote.github.io
+permalink: /:year/:month/:day/:title.html
+plugins:
+  - jekyll-relative-links
+relative_links:
+  enabled: true
+  collections: false
+minima:
+  social_links:
+    github: plumbnote
+header_pages:
+  - QUICKSTART.md
+  - CONNECT_YOUR_AGENT.md
+  - BRIDGING_A_SPEC.md
+  - GITHUB_ACTION.md
+  - BENCHMARK.md
+  - blog.md
+exclude:
+  - benchmark/*.json

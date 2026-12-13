@@ -11,6 +11,12 @@ name: Publish to PyPI
 # `plumbnote`, repository `plumbbridge`, workflow `publish.yml`, environment `pypi`. Until then
 # the upload step fails; nothing else is affected.
 #
+# After the upload, the mcp-registry job lists the release in the official MCP Registry as
+# io.github.plumbnote/plumbbridge (server.json), signing in with GitHub OIDC: no secret is stored.
+# The registry checks that the PyPI README of that version contains the line
+# "mcp-name: io.github.plumbnote/plumbbridge" (it is in README.md), so 0.1.0, released without it,
+# cannot be listed; the first release after it can.
+#
 # Actions are pinned to commit SHAs (the comment names the version); dependabot updates them.
 on:
   workflow_run:
@@ -74,3 +80,40 @@ jobs:
           name: dist
           path: dist/
       - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
+
+  mcp-registry:
+    name: List in the MCP Registry
+    needs: [build, publish]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write # GitHub OIDC sign-in to registry.modelcontextprotocol.io for io.github.plumbnote/*
+    env:
+      TAG: ${{ github.event.workflow_run.head_branch }}
+      SHA: ${{ github.event.workflow_run.head_sha }}
+      MCP_PUBLISHER: v1.8.26
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ env.SHA }}
+          persist-credentials: false
+      - name: Set the version in server.json from the tag
+        run: |
+          version="${TAG#v}"
+          jq --arg v "$version" '.version = $v | .packages[0].version = $v' server.json > server.tmp && mv server.tmp server.json
+          cat server.json
+      - name: Wait until PyPI serves this version
+        run: |
+          for i in $(seq 1 30); do
+            curl -fsS "https://pypi.org/pypi/plumbbridge/${TAG#v}/json" > /dev/null && exit 0
+            sleep 10
+          done
+          echo "PyPI does not serve plumbbridge ${TAG#v} yet"; exit 1
+      - name: Install mcp-publisher
+        run: |
+          curl -fsSL "https://github.com/modelcontextprotocol/registry/releases/download/${MCP_PUBLISHER}/mcp-publisher_linux_amd64.tar.gz" | tar xz mcp-publisher
+          ./mcp-publisher --help > /dev/null
+      - name: Sign in with GitHub OIDC and publish
+        run: |
+          ./mcp-publisher login github-oidc
+          ./mcp-publisher publish

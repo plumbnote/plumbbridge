@@ -15,10 +15,12 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
+os.environ["PLUMBBRIDGE_NO_UPDATE_CHECK"] = "1"  # no test may reach GitHub; subprocesses inherit this
 
 from plumbbridge import __version__  # noqa: E402
 from plumbbridge.__main__ import _base_url, _headers, main  # noqa: E402
 from plumbbridge.openapi import Operation, SpecError, build, load, resolve, select  # noqa: E402
+from plumbbridge import guide, report, updater  # noqa: E402
 from plumbbridge.server import Bridge, check  # noqa: E402
 
 FIXTURE = str(ROOT / "plumbbridge" / "warehouse.json")
@@ -289,7 +291,7 @@ class BridgeTests(unittest.TestCase):
         self.assertIsNone(handle({"jsonrpc": "2.0", "method": "notifications/initialized"}))
         self.assertEqual(handle({"jsonrpc": "2.0", "id": 2, "method": "ping"})["result"], {})
         tools = handle({"jsonrpc": "2.0", "id": 3, "method": "tools/list"})["result"]["tools"]
-        self.assertEqual(len(tools), 13)
+        self.assertEqual(len(tools), 14)  # 13 operations and the reference tool
         self.assertEqual(set(tools[0]), {"name", "description", "inputSchema", "annotations"})
         self.assertEqual(handle({"jsonrpc": "2.0", "id": 4, "method": "nope"})["error"]["code"], -32601)
         self.assertEqual(handle({"jsonrpc": "2.0", "id": 5, "method": "tools/call",
@@ -902,7 +904,8 @@ class CliTests(unittest.TestCase):
                               input="".join(json.dumps(r) + "\n" for r in requests).encode())
         self.assertEqual(done.returncode, 0, done.stderr)
         answers = {a["id"]: a for a in map(json.loads, done.stdout.splitlines())}
-        self.assertEqual([t["name"] for t in answers[2]["result"]["tools"]], ["lookup_stock"])
+        self.assertEqual([t["name"] for t in answers[2]["result"]["tools"]],
+                         ["lookup_stock", "plumbbridge_get_reference"])
 
     def fake_home(self):
         folder = tempfile.TemporaryDirectory()
@@ -1066,6 +1069,359 @@ class CliTests(unittest.TestCase):
                          "Rejected before any request was sent", "Unknown tool: 'reserve_stock'",
                          "Next: plumbbridge tools your-openapi.json"):
             self.assertIn(expected, done.stdout)
+
+
+def rpc(ident, method, params=None):
+    message = {"jsonrpc": "2.0", "id": ident, "method": method}
+    if params is not None:
+        message["params"] = params
+    return message
+
+
+class ReferenceTests(unittest.TestCase):
+    """Resources, prompts, instructions and the reference tool, over a real stdio server."""
+
+    def test_resources_prompts_and_reference_tool_over_stdio(self):
+        requests = [rpc(1, "initialize", {"protocolVersion": "2025-11-25"}),
+                    {"jsonrpc": "2.0", "method": "notifications/initialized"},
+                    rpc(2, "resources/list"), rpc(3, "resources/read", {"uri": "plumbbridge://guide"}),
+                    rpc(4, "resources/read", {"uri": "plumbbridge://spec"}),
+                    rpc(5, "resources/read", {"uri": "plumbbridge://examples/warehouse"}),
+                    rpc(6, "resources/read", {"uri": "plumbbridge://nope"}),
+                    rpc(7, "prompts/list"), rpc(8, "prompts/get", {"name": "plan_call", "arguments": {"goal": "reserve 5"}}),
+                    rpc(9, "prompts/get", {"name": "plan_call"}), rpc(10, "prompts/get", {"name": "nope"}),
+                    rpc(11, "tools/call", {"name": "plumbbridge_get_reference", "arguments": {"topic": "guide"}}),
+                    rpc(12, "tools/call", {"name": "plumbbridge_get_reference", "arguments": {"topic": "x"}}),
+                    rpc(13, "resources/templates/list")]
+        done = subprocess.run([sys.executable, "-m", "plumbbridge", "serve", FIXTURE, "--base-url", "http://127.0.0.1:1",
+                               "--tool", "lookup_stock", "--tool", "reserve_stock"],
+                              input="".join(json.dumps(r) + "\n" for r in requests).encode(), capture_output=True,
+                              cwd=str(ROOT), timeout=30, env=dict(os.environ, PLUMBBRIDGE_NO_UPDATE_CHECK=""))
+        self.assertEqual(done.returncode, 0, done.stderr)
+        answers = {a["id"]: a for a in map(json.loads, done.stdout.splitlines())}  # every stdout line is JSON-RPC
+        init = answers[1]["result"]
+        self.assertEqual(set(init["capabilities"]), {"tools", "resources", "prompts"})
+        self.assertIn("plumbbridge://guide", init["instructions"])
+        self.assertIn("http://127.0.0.1:1", init["instructions"])
+        self.assertEqual([r["uri"] for r in answers[2]["result"]["resources"]],
+                         ["plumbbridge://guide", "plumbbridge://spec", "plumbbridge://examples/warehouse"])
+        guide_text = answers[3]["result"]["contents"][0]["text"]
+        self.assertIn("`lookup_stock(sku, warehouse?)`: GET /stock/{sku}. Look up stock by SKU.", guide_text)
+        self.assertIn("reserve_stock(sku, body)`: POST /stock/{sku}/reservations (changes data)", guide_text)
+        self.assertEqual(json.loads(answers[4]["result"]["contents"][0]["text"]), load(FIXTURE))
+        self.assertEqual(answers[5]["result"]["contents"][0]["mimeType"], "application/json")
+        self.assertEqual(answers[6]["error"]["code"], -32002)
+        self.assertEqual([p["name"] for p in answers[7]["result"]["prompts"]], ["explore_api", "plan_call", "explain_error"])
+        self.assertIn("Goal: reserve 5", answers[8]["result"]["messages"][0]["content"]["text"])
+        self.assertEqual(answers[9]["error"]["code"], -32602)
+        self.assertEqual(answers[10]["error"]["code"], -32602)
+        self.assertEqual(answers[11]["result"], {"content": [{"type": "text", "text": guide_text}], "isError": False})
+        self.assertTrue(answers[12]["result"]["isError"])
+        self.assertEqual(answers[13]["result"], {"resourceTemplates": []})
+
+    def test_an_api_operation_named_like_the_reference_tool_wins(self):
+        operations, _ = build(spec_with({"/r": {"get": {"operationId": "plumbbridge_get_reference"}}}))
+        bridge = Bridge(operations, "http://127.0.0.1:1")
+        bridge.handle(rpc(1, "initialize", {}))
+        tools = bridge.handle(rpc(2, "tools/list"))["result"]["tools"]
+        self.assertEqual([t["description"] for t in tools], ["GET /r"])
+        # without a description there is no plumbbridge://spec, and the tool says so
+        answer = bridge.handle(rpc(3, "resources/read", {"uri": "plumbbridge://spec"}))
+        self.assertEqual(answer["error"]["code"], -32002)
+        bare = Bridge([], "http://127.0.0.1:1")
+        bare.handle(rpc(1, "initialize", {}))
+        result = bare.handle(rpc(2, "tools/call", {"name": "plumbbridge_get_reference", "arguments": {"topic": "spec"}}))
+        self.assertTrue(result["result"]["isError"])
+
+
+class CheckReportTests(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.dir = Path(folder.name)
+        self.spec = self.dir / "openapi.json"
+        self.spec.write_text(json.dumps(spec_with({
+            "/items/{id}": {"get": {"operationId": "get_item", "summary": "One <item>",
+                                    "parameters": [{"name": "id", "in": "path", "required": True},
+                                                   {"name": "id", "in": "query"}]}},
+            "/items": {"get": {"operationId": "list_items"}, "post": {"operationId": "add_item"}}},
+            info={"title": "Items & co"})), encoding="utf-8")
+
+    def run_cli(self, *argv):
+        return subprocess.run([sys.executable, "-m", "plumbbridge", "check", str(self.spec), *argv],
+                              capture_output=True, text=True, cwd=str(ROOT), timeout=30)
+
+    def test_every_format_reports_the_duplicate_parameter_and_exits_1(self):
+        for fmt in report.FORMATS:
+            out = self.dir / f"report.{fmt}"
+            done = self.run_cli("--format", fmt, "--out", str(out))
+            self.assertEqual(done.returncode, 1, done.stderr)
+            self.assertEqual(done.stdout, "")
+            text = out.read_text(encoding="utf-8")
+            self.assertIn("is used twice", text)  # the refusal of duplicate parameters is kept
+            self.assertIn("list_items", text)
+        data = json.loads((self.dir / "report.json").read_text(encoding="utf-8"))
+        self.assertEqual(data["summary"], {"operations": 3, "tools": 2, "exposed": 1, "skipped": 1, "notes": 0})
+        self.assertFalse(data["passed"])
+        self.assertEqual(data["skipped"][0]["operation"], "GET /items/{id}")
+        import xml.etree.ElementTree as ElementTree
+        suite = ElementTree.parse(self.dir / "report.junit").getroot()
+        self.assertEqual((suite.get("tests"), suite.get("failures")), ("3", "1"))
+        page = (self.dir / "report.html").read_text(encoding="utf-8")
+        self.assertIn("Items &amp; co", page)
+        self.assertNotIn("Items & co", page)
+
+    def test_clean_description_passes_to_stdout_and_tool_selection_counts(self):
+        done = subprocess.run([sys.executable, "-m", "plumbbridge", "check", FIXTURE, "--tool", "reserve_stock",
+                               "--format", "markdown"], capture_output=True, text=True, cwd=str(ROOT), timeout=30)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIn("**PASS: 2 of 2 operations became tools, 1 exposed, 0 skipped**", done.stdout)
+        self.assertIn("| `lookup_stock(sku, warehouse?)` | GET `/stock/{sku}` | no (add --tool lookup_stock) |", done.stdout)
+        self.assertEqual(self.run_cli("--format", "pdf").returncode, 2)
+        missing = subprocess.run([sys.executable, "-m", "plumbbridge", "check", str(self.dir / "none.json")],
+                                 capture_output=True, text=True, cwd=str(ROOT), timeout=30)
+        self.assertEqual(missing.returncode, 2)
+
+    def test_many_tools_warning_is_in_the_report(self):
+        paths = {f"/r{i}": {"get": {"operationId": f"r{i}"}} for i in range(41)}
+        operations, skipped = build(spec_with(paths))
+        data = report.collect("x.json", spec_with(paths), operations, operations, skipped)
+        self.assertTrue(data["passed"])
+        self.assertIn("41 tools exposed", report.markdown(data))
+        self.assertIn("<system-out>41 tools exposed", report.junit(data))
+
+
+class GuideTests(unittest.TestCase):
+    def test_walk_keys_next_back_help_and_quit(self):
+        shown, keys = [], iter(["?", "", "b", "", "", "q"])
+        guide.walk("start", read=lambda prompt: next(keys), write=shown.append)
+        steps = [s.split("\n")[1] for s in shown if s.startswith("\n[")]
+        self.assertEqual(steps, ["[1/4] Run the demo", "[2/4] Look at the tools of a description", "[1/4] Run the demo",
+                         "[2/4] Look at the tools of a description", "[3/4] Check a description and keep a report"])
+        self.assertIn(guide.KEYS, shown)
+
+    def test_walk_ends_after_the_last_step_and_on_end_of_input(self):
+        shown = []
+        guide.walk("connect", read=lambda prompt: "", write=shown.append)
+        self.assertEqual(shown[-1], "Done. Other walkthroughs: plumbbridge guide")
+        guide.walk("bridge", read=lambda prompt: (_ for _ in ()).throw(EOFError), write=shown.append)
+
+    def test_cli_lists_topics_and_prints_all_steps_when_piped(self):
+        listed = subprocess.run([sys.executable, "-m", "plumbbridge", "guide"], capture_output=True, text=True,
+                                cwd=str(ROOT), timeout=30)
+        self.assertEqual(listed.returncode, 0)
+        for name in guide.TOPICS:
+            self.assertIn(f"  {name}", listed.stdout)
+        done = subprocess.run([sys.executable, "-m", "plumbbridge", "guide", "bridge"], capture_output=True, text=True,
+                              cwd=str(ROOT), timeout=30, stdin=subprocess.DEVNULL)
+        self.assertEqual(done.returncode, 0)
+        self.assertIn("[5/5] Check it in CI", done.stdout)
+
+    def test_every_command_in_the_guide_parses(self):
+        import re
+        import shlex
+        for _, steps in guide.TOPICS.values():
+            for _, text in steps:
+                joined = re.sub(r" \\\n +", " ", text)  # a command continued on the next line
+                for line in re.findall(r"^  (plumbbridge .*)$", joined, re.M):
+                    words = shlex.split(line.split("  ")[0])[1:]  # two spaces start a comment
+                    with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()), \
+                            mock.patch("plumbbridge.__main__._run", return_value=0):
+                        self.assertEqual(main(words), 0, line)
+
+
+class UpdaterTests(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        patcher = mock.patch.dict(os.environ, {"PLUMBBRIDGE_STATE": folder.name, "PLUMBBRIDGE_NO_UPDATE_CHECK": "",
+                                               "CI": ""})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_versions_compare_numerically(self):
+        self.assertTrue(updater.is_newer("v0.10.0", "0.9.9"))
+        self.assertFalse(updater.is_newer("0.1.0", "0.1.0"))
+        self.assertFalse(updater.is_newer(None, "0.1.0"))
+
+    def test_check_caches_and_the_notice_goes_to_stderr_only(self):
+        result = updater.check_now(lambda: {"version": "99.0.0", "url": "https://github.com/plumbnote/plumbbridge/releases"})
+        self.assertTrue(result["update_available"])
+        self.assertIn("99.0.0 is available", updater.notice())
+        self.assertIsNone(updater.background(lambda: self.fail("fresh cache: no new check")))
+        code, out, err = CliTests.run_main(self, "tools", FIXTURE)
+        self.assertEqual(code, 0)
+        self.assertNotIn("available", out)
+        self.assertIn("99.0.0 is available", err)
+        updater.check_now(lambda: None)
+        self.assertIsNone(updater.notice())
+
+    def test_turned_off_by_environment_ci_or_setting(self):
+        self.assertIsNone(updater.disabled_reason())
+        with mock.patch.dict(os.environ, {"PLUMBBRIDGE_NO_UPDATE_CHECK": "1"}):
+            self.assertIn("PLUMBBRIDGE_NO_UPDATE_CHECK", updater.disabled_reason())
+            self.assertIsNone(updater.background(lambda: self.fail("disabled")))
+        with mock.patch.dict(os.environ, {"CI": "true"}):
+            self.assertEqual(updater.disabled_reason(), "CI is set")
+        code, out, _ = CliTests.run_main(self, "update-check", "--off")
+        self.assertEqual((code, out.strip()), (0, "Automatic update check turned off."))
+        self.assertIn("--off", updater.disabled_reason())
+        CliTests.run_main(self, "update-check", "--on")
+        self.assertIsNone(updater.disabled_reason())
+
+    def test_background_never_raises_and_does_not_block(self):
+        gate = threading.Event()
+
+        def slow():
+            gate.wait(5)
+            raise updater.UpdaterError("offline")
+        started = time.monotonic()
+        thread = updater.background(slow)
+        self.assertLess(time.monotonic() - started, 1)
+        self.assertTrue(thread.daemon)
+        gate.set()
+        thread.join(5)
+        self.assertEqual(updater.notice(), None)
+
+    def test_update_check_command_reports_and_fails_with_3_offline(self):
+        with mock.patch.object(updater, "fetch_latest_release", return_value={"version": "0.1.0", "url": "u"}):
+            code, out, _ = CliTests.run_main(self, "update-check")
+        self.assertEqual(code, 0)
+        self.assertIn("is up to date", out)
+        with mock.patch.object(updater, "fetch_latest_release", side_effect=updater.UpdaterError("could not reach GitHub")):
+            code, out, err = CliTests.run_main(self, "update-check")
+        self.assertEqual((code, out), (3, ""))
+        self.assertIn("could not reach GitHub", err)
+
+    def test_serve_stdout_stays_pure_json_rpc_with_a_pending_notice(self):
+        updater.check_now(lambda: {"version": "99.0.0", "url": "u"})
+        done = subprocess.run([sys.executable, "-m", "plumbbridge", "serve", FIXTURE, "--base-url", "http://127.0.0.1:1"],
+                              input=json.dumps(rpc(1, "ping")).encode() + b"\n", capture_output=True, cwd=str(ROOT),
+                              timeout=30, env=dict(os.environ))
+        self.assertEqual([json.loads(line)["id"] for line in done.stdout.splitlines()], [1])
+        self.assertIn(b"99.0.0 is available", done.stderr)
+
+    def test_a_redirect_off_github_is_refused(self):
+        handler = updater._SameHost()
+        with self.assertRaises(updater.UpdaterError):
+            handler.redirect_request(None, None, 302, "", {}, "https://evil.example/x")
+
+
+class ExampleTests(unittest.TestCase):
+    """Every command in examples/*/README.md really runs."""
+
+    def run_cmd(self, *argv):
+        return subprocess.run([sys.executable, *argv], capture_output=True, text=True, cwd=str(ROOT), timeout=60)
+
+    def test_warehouse_example_is_the_bundled_sample_and_runs(self):
+        self.assertEqual(load(str(ROOT / "examples" / "warehouse" / "warehouse.json")), load(FIXTURE))
+        done = self.run_cmd("-m", "plumbbridge", "tools", "examples/warehouse/warehouse.json",
+                            "--tool", "lookup_stock", "--tool", "reserve_stock")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual([t["name"] for t in json.loads(done.stdout)], ["lookup_stock", "reserve_stock"])
+
+    def test_notes_api_example_runs_end_to_end(self):
+        done = self.run_cmd("examples/notes-api/run.py")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        for expected in ("`create_note(body)`: POST /notes (changes data)", "Goal: note that A-100 is low",
+                         "list_notes, get_note, create_note, plumbbridge_get_reference", "HTTP 201 Created",
+                         '"text": "A-100 is low"', "[isError] HTTP 404 Not Found"):
+            self.assertIn(expected, done.stdout)
+
+    def test_check_report_example_reports_its_problems(self):
+        with tempfile.TemporaryDirectory() as folder:
+            out = str(Path(folder) / "report.html")
+            done = self.run_cmd("-m", "plumbbridge", "check", "examples/check-report/openapi.json", "--format", "html",
+                                "--out", out)
+            self.assertEqual(done.returncode, 1, done.stderr)
+            page = Path(out).read_text(encoding="utf-8")
+        self.assertIn("is used twice", page)
+        self.assertIn("required header parameter", page)
+        self.assertIn("optional header parameter", page)
+
+
+class DistributionTests(unittest.TestCase):
+    """server.json, the plugin and the marketplace entry agree with the package."""
+
+    def read(self, *parts):
+        return json.loads((ROOT.joinpath(*parts)).read_text(encoding="utf-8"))
+
+    def test_registry_entry_and_readme_marker(self):
+        server = self.read("server.json")
+        self.assertEqual(server["name"], "io.github.plumbnote/plumbbridge")
+        self.assertEqual(server["version"], __version__)
+        package = server["packages"][0]
+        self.assertEqual((package["registryType"], package["identifier"], package["version"]),
+                         ("pypi", "plumbbridge", __version__))
+        self.assertEqual(package["packageArguments"][0]["value"], "serve")
+        self.assertIn("mcp-name: io.github.plumbnote/plumbbridge", (ROOT / "README.md").read_text(encoding="utf-8"))
+
+    def test_plugin_wraps_the_packaged_skill_and_serves(self):
+        plugin = ROOT / "plugins" / "plumbbridge"
+        for manifest in (self.read("plugins", "plumbbridge", "plugin.json"),
+                         self.read("plugins", "plumbbridge", ".claude-plugin", "plugin.json")):
+            self.assertEqual((manifest["name"], manifest["version"]), ("plumbbridge", __version__))
+        self.assertEqual((plugin / "skills" / "plumbbridge" / "SKILL.md").read_text(encoding="utf-8"),
+                         (ROOT / "plumbbridge" / "skill" / "SKILL.md").read_text(encoding="utf-8"))
+        server = self.read("plugins", "plumbbridge", "mcp.json")["mcpServers"]["plumbbridge"]
+        self.assertEqual(server["args"][:2], ["plumbbridge", "serve"])
+        entry = self.read(".claude-plugin", "marketplace.json")["plugins"][0]
+        self.assertTrue((ROOT / entry["source"]).is_dir())
+
+    def test_plugin_server_arguments_work_with_an_empty_base_url(self):
+        # ${PLUMBBRIDGE_BASE_URL:-} expands to "": the description's own server is used
+        args = [FIXTURE if a == "${PLUMBBRIDGE_SPEC}" else "" if a.startswith("${PLUMBBRIDGE_BASE_URL")
+                else a for a in self.read("plugins", "plumbbridge", "mcp.json")["mcpServers"]["plumbbridge"]["args"]]
+        spec_file = Path(tempfile.mkdtemp()) / "api.json"
+        self.addCleanup(lambda: spec_file.unlink())
+        spec_file.write_text(json.dumps(dict(load(FIXTURE), servers=[{"url": "http://127.0.0.1:1"}])), encoding="utf-8")
+        args[args.index(FIXTURE)] = str(spec_file)
+        done = subprocess.run([sys.executable, "-m", *args], input=json.dumps(rpc(1, "ping")).encode() + b"\n",
+                              capture_output=True, cwd=str(ROOT), timeout=30)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIn(b"for http://127.0.0.1:1 on stdio", done.stderr)
+
+
+class ActionCommentTests(unittest.TestCase):
+    def setUp(self):
+        sys.path.insert(0, str(ROOT / "scripts"))
+        self.addCleanup(sys.path.remove, str(ROOT / "scripts"))
+        import action_comment
+        self.module = action_comment
+
+    def fake(self, pages):
+        calls = []
+
+        def request(method, url, body):
+            calls.append((method, url, body))
+            if method == "GET":
+                return 200, pages.pop(0) if pages else []
+            return (200 if method == "PATCH" else 201), {}
+        return request, calls
+
+    def test_posts_once_then_updates_the_same_comment(self):
+        request, calls = self.fake([[{"id": 7, "body": "unrelated"}]])
+        result = self.module.upsert_comment(request, "plumbnote/plumbbridge", 5, "report", "my key")
+        self.assertEqual(result, {"ok": True, "status": 201, "updated": False})
+        self.assertEqual(calls[-1][0], "POST")
+        self.assertTrue(calls[-1][2]["body"].startswith("<!-- plumbbridge-report:my_key -->\nreport"))
+        request, calls = self.fake([[{"id": 9, "body": self.module.marker("my key") + "\nold"}]])
+        result = self.module.upsert_comment(request, "plumbnote/plumbbridge", 5, "new", "my key")
+        self.assertEqual((result["updated"], calls[-1][0]), (True, "PATCH"))
+        self.assertTrue(calls[-1][1].endswith("/issues/comments/9"))
+
+    def test_a_read_only_token_is_reported_not_raised(self):
+        result = self.module.upsert_comment(lambda m, u, b: (403, None), "o/r", 1, "x")
+        self.assertEqual(result, {"ok": False, "status": 403})
+
+    def test_main_skips_events_that_are_not_pull_requests(self):
+        with tempfile.TemporaryDirectory() as folder:
+            event = Path(folder) / "event.json"
+            event.write_text("{}", encoding="utf-8")
+            with mock.patch.dict(os.environ, {"GITHUB_EVENT_PATH": str(event)}), \
+                    contextlib.redirect_stdout(io.StringIO()) as out:
+                self.assertEqual(self.module.main(["report.md"]), 0)
+        self.assertIn("not a pull request event", out.getvalue())
 
 
 if __name__ == "__main__":

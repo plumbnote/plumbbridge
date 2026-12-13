@@ -1,0 +1,10 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/mcp.schema.json",
+  "mcpServers": {
+    "plumbbridge": {
+      "type": "stdio",
+      "command": "uvx",
+      "args": ["plumbbridge", "serve", "${PLUMBBRIDGE_SPEC}", "--base-url", "${PLUMBBRIDGE_BASE_URL:-}"]
+    }
+  }
+}
