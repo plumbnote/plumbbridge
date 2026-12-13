@@ -2,32 +2,40 @@
 
 ![PlumbBridge — Give an agent a typed API tool](https://raw.githubusercontent.com/plumbnote/plumbbridge/main/assets/logo.png)
 
-![openapi](https://img.shields.io/badge/openapi-79CCF3?style=flat-square) ![model-context-protocol](https://img.shields.io/badge/model--context--protocol-79CCF3?style=flat-square) ![tool-calling](https://img.shields.io/badge/tool--calling-79CCF3?style=flat-square)
+PlumbBridge turns the operations in an OpenAPI description into tools an agent can call, served as a local MCP server.
 
-**OpenAPI operations as agent tools.** A warehouse already has an inventory API. PlumbBridge turns the operations in its OpenAPI description into tool definitions a developer can inspect, then serves the ones they select to an agent as a local MCP server that makes the HTTP calls.
+## Install
 
-For developers who want an agent to use an existing HTTP API without writing a tool wrapper per endpoint. Standard-library Python, no dependencies, nothing leaves your machine except the API calls you configure.
-
-> **Status: early (0.1.0, unreleased).** The workflow below works and is tested. It has been exercised against the included fixture and local test servers, not yet against large public API descriptions or a range of MCP clients. See [Limits](#limits).
-
-## See it run
-
-![Animated terminal output from the second half of the included PlumbBridge demo](https://raw.githubusercontent.com/plumbnote/plumbbridge/main/assets/preview.gif)
-
-From the repository root, with Python 3.9 or newer:
-
-```sh
-python demo/run.py
+```powershell
+irm https://raw.githubusercontent.com/plumbnote/plumbbridge/main/install.ps1 | iex          # Windows
 ```
 
-The demo starts the real PlumbBridge server as a subprocess and talks to it over stdio the way an agent does. Only the warehouse API is simulated: a small local HTTP server inside `demo/run.py`, bound to 127.0.0.1.
+```sh
+curl -fsSL https://raw.githubusercontent.com/plumbnote/plumbbridge/main/install.sh | sh     # macOS / Linux
+```
+
+```sh
+pipx install git+https://github.com/plumbnote/plumbbridge.git                               # any OS, with pipx
+```
+
+The installers need Python 3.9+ and Git. They use `pipx` or `uv` when available, otherwise a private virtualenv (`~/.local/share/plumbbridge` or `%LOCALAPPDATA%\plumbbridge`), and never touch your system Python. They install the `main` branch: PlumbBridge has no release yet. Both scripts are short: [install.sh](install.sh) · [install.ps1](install.ps1).
+
+## First run
+
+```sh
+plumbbridge demo
+```
+
+No account, key or config. It reads the bundled warehouse sample, prints the tools an agent would get, then starts the real MCP server and calls a tool over stdio the way an agent does. Only the warehouse API is simulated, on 127.0.0.1: nothing leaves your machine. It takes about a second.
+
+![Animated terminal output from the second half of the PlumbBridge demo](https://raw.githubusercontent.com/plumbnote/plumbbridge/main/assets/preview.gif)
 
 <details>
 <summary>Read the demo output</summary>
 
 ```text
 1. Inspect the tools before connecting an agent
-$ plumbbridge tools demo/fixture.json
+$ plumbbridge tools warehouse.json
 exposed      GET /stock/{sku} -> lookup_stock(sku, warehouse?)
 not exposed  POST /stock/{sku}/reservations -> reserve_stock(sku, body)  (add --tool reserve_stock)
 [
@@ -65,7 +73,7 @@ not exposed  POST /stock/{sku}/reservations -> reserve_stock(sku, body)  (add --
 ]
 
 2. Serve them over MCP and call one (simulated warehouse API on 127.0.0.1)
-$ plumbbridge serve demo/fixture.json --base-url http://127.0.0.1:<port>
+$ plumbbridge serve warehouse.json --base-url http://127.0.0.1:<port>
 
 -> tools/list
 <- lookup_stock
@@ -82,19 +90,14 @@ Content-Type: application/json
 <- protocol error: Unknown tool: 'reserve_stock'
 
 The write operation reserve_stock was never exposed: pass --tool reserve_stock to opt in.
+Next: plumbbridge tools your-openapi.json
 ```
 
 </details>
 
-## Use it with your API
+## Next steps
 
-PlumbBridge is not on PyPI and has no one-line installer. Install the `plumbbridge` command straight from GitHub (Python 3.9 or newer, no dependencies):
-
-```sh
-python -m pip install "git+https://github.com/plumbnote/plumbbridge.git"
-```
-
-From a checkout, no install is needed (`python -m plumbbridge ...`), or run `python -m pip install .` in the repository root.
+From a checkout, no install is needed: `python -m plumbbridge ...`.
 
 **1. Inspect.** Print the tool definitions without calling anything. A report on stderr lists what is exposed (with each tool's arguments, optional ones marked `?`), what is held back, and what was skipped and why.
 
@@ -135,7 +138,7 @@ It checks the options as `serve` would (exposed tools, base URL, header names) a
 | `--tool NAME` | Expose exactly this operation. Repeatable. Without it: every GET and HEAD operation. |
 | `--base-url URL` | API root to call. Default: the first `servers` entry of the description (variables take their `default`). Required with `--header-env`. If the description's server is relative (`/api/v1`) and you give a host only, the path is added. Must not contain `user:password@`, a query or a fragment. |
 | `--header-env HEADER=ENV_VARIABLE` | Send `HEADER` with the value of `ENV_VARIABLE` on every request. The value is never shown to the agent. Repeatable. |
-| `--timeout SECONDS` | How long to wait for the API, above 0. Default 30. |
+| `--timeout SECONDS` | How long to wait for the API, a finite number above 0. Default 30. |
 | `--name NAME` | `config` only: the server name in the printed entry. Default: the description's `info.title`, lower-cased with dashes. |
 
 Credentials are only sent to a host you name yourself: `--header-env` without `--base-url` is refused, because the description's `servers` entry may point anywhere. Without credentials, the first `servers` entry is used when `--base-url` is not given; check it in the startup line on stderr. One trailing newline in a `--header-env` value is dropped; any other line break, an empty value or a character outside Latin-1 is refused at startup. `serve` refuses to start with no exposed tools. Above 40 exposed tools it prints a warning, since agents choose less accurately among many tools.
@@ -185,11 +188,18 @@ The same table in every Plumb app:
 In PlumbBridge:
 
 - `tools` exits `0` when every operation in the description became a tool, and `1` when some were skipped (the `skipped` lines on stderr say why; the JSON for the others is still printed).
+- `demo` exits `0` when it ran end to end.
 - `serve` exits `0` when the client closes its input, which is the normal way an MCP client stops it.
 - `config` exits `0` when it printed the entry, and `2` for anything `serve` would refuse at startup.
 - `2`: a bad option, an unreadable or invalid description, an unknown `--tool`, a missing `--base-url`, a bad `--header-env`, or (`serve` and `config`) no exposed tools. `tools` with nothing exposed prints `[]` and the report.
-- `3`: the output was closed while writing, or an unexpected internal error. Errors print one line on stderr; `--debug` (before the command, `plumbbridge --debug serve ...`) or `PLUMB_DEBUG=1` adds the traceback. API and network failures during `serve` do not end it: they come back to the agent as tool errors.
+- `3`: the output was closed while writing, or an unexpected internal error. Errors print one line on stderr; `--debug` (`plumbbridge --debug serve ...` or `plumbbridge serve ... --debug`) or `PLUMB_DEBUG=1` (any value except empty or `0`) adds the traceback. API and network failures during `serve` do not end it: they come back to the agent as tool errors.
 - `130`: Ctrl-C. Calls already sent to the API may take up to `--timeout` to finish before the process ends.
+
+## Status
+
+PlumbBridge is for developers who want an agent to use an existing HTTP API without writing a tool wrapper per endpoint. Standard-library Python, no dependencies, nothing leaves your machine except the API calls you configure.
+
+> **Status: early (0.1.0, unreleased).** The workflow above works and is tested. It has been exercised against the bundled sample and local test servers, not yet against large public API descriptions or a range of MCP clients. See [Limits](#limits).
 
 ## Limits
 
@@ -221,6 +231,13 @@ See [CONTRIBUTING.md](CONTRIBUTING.md), [SECURITY.md](SECURITY.md) and [CHANGELO
 
 ## More from Plumbnote
 
-[PlumbGate](https://github.com/plumbnote/plumbgate) (approve or deny agent tool calls) · [PlumbCheck](https://github.com/plumbnote/plumbcheck) (test what agents do with tools) · [PlumbCenter](https://github.com/plumbnote/plumbcenter) (install and launch the Plumbnote apps)
+- **[PlumbDoctor](https://github.com/plumbnote/plumbdoctor)**: finds the first broken handoff in a failed automation run and proves the fix.
+- **[PlumbScout](https://github.com/plumbnote/plumbscout)**: watches a supplier's price list and tells you what changed.
+- **[PlumbStudio](https://github.com/plumbnote/plumbstudio)**: turns one product brief into reviewed, scheduled marketing copy, kept on your machine.
+- **[PlumbGate](https://github.com/plumbnote/plumbgate)**: allows, denies or holds an AI agent's tool call for human approval, with a tamper-evident log.
+- **[PlumbCode](https://github.com/plumbnote/plumbcode)**: when one AI coding CLI hits its limit, hands the task to the next in the same working tree.
+- **[PlumbCenter](https://github.com/plumbnote/plumbcenter)**: one window and one CLI to install, run and update every Plumbnote app.
+- **[PlumbCheck](https://github.com/plumbnote/plumbcheck)**: unit tests for what your AI agent *does*: tool calls, approvals and prompt injection, replayed from fixtures in CI.
+- All projects: [github.com/plumbnote](https://github.com/plumbnote) · [plumbnote.com](https://plumbnote.com)
 
 Built by [Plumbnote](https://plumbnote.com).

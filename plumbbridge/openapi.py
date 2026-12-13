@@ -118,8 +118,9 @@ def _input(schema: Any) -> Any:
         return [_input(item) for item in schema]
     if not isinstance(schema, dict):
         return schema
-    out = {key: _input(value) for key, value in schema.items()
-           if key not in ("nullable", "readOnly", "properties")}
+    # enum, const, default and examples hold literal values, not schemas: they are kept as they are
+    out = {key: value if key in ("enum", "const", "default", "example", "examples") else _input(value)
+           for key, value in schema.items() if key not in ("nullable", "readOnly", "properties")}
     properties = schema.get("properties")
     if isinstance(properties, dict):
         # readOnly fields are set by the server; a request must not have to supply them.

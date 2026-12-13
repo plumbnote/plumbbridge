@@ -40,7 +40,7 @@ jobs:
           python -m venv /tmp/plumbbridge-smoke
           /tmp/plumbbridge-smoke/bin/pip install --no-deps dist/*.whl
           /tmp/plumbbridge-smoke/bin/plumbbridge --version
-          /tmp/plumbbridge-smoke/bin/plumbbridge tools demo/fixture.json
+          /tmp/plumbbridge-smoke/bin/plumbbridge demo
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: plumbbridge-dist
