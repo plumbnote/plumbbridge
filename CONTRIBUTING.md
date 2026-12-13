@@ -3,7 +3,7 @@
 PlumbBridge is standard-library Python. There is nothing to install to work on it.
 
 ```sh
-python -m unittest discover -s tests -v   # all tests, about five seconds
+python -m unittest discover -s tests -v   # all tests, about fifteen seconds
 python demo/run.py                        # end-to-end demo
 python -m plumbbridge tools demo/fixture.json
 ```

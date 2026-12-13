@@ -4,6 +4,13 @@
 
 Upgrade notes: exit codes follow the suite table. `tools` now exits `1` when some operations were skipped (before: `0`); Ctrl-C exits `130` (before: `0`); a closed output or an unexpected internal error exits `3` with one line on stderr (traceback only with `--debug` or `PLUMB_DEBUG=1`). Bad input stays `2`, and `serve` still exits `0` when the client closes its input.
 
+Added:
+
+- `plumbbridge config SPEC` prints a ready-to-paste `mcpServers` entry that runs `serve` with the same options (absolute paths, this Python). It checks the options as `serve` would and never reads secret values; `--name` sets the server name (default: from `info.title`).
+- The stderr report shows each tool's arguments, optional ones marked `?`: `lookup_stock(sku, warehouse?)`.
+- `--help` on every command ends with examples.
+- `serve` with no exposed tools lists the operations that `--tool` can name.
+
 Fixes from the strict review (review2):
 
 - Requests follow the OpenAPI defaults for serialization: query arrays and objects in `form` style with `explode` true or false, path parameters in `simple` style. Operations using other styles, or array or object path parameters, are skipped instead of sending a wrong request. A `null` query argument leaves the parameter out.
@@ -18,7 +25,7 @@ Fixes from the strict review (review2):
 - MCP: protocol 2025-11-25 is offered; JSON-RPC batches are answered; `jsonrpc` and id types are checked; client responses are never answered; requests other than `ping` are refused before `initialize`, and a second `initialize` is refused; an internal error keeps the request id. `tools/call` runs on a small pool so `ping` is answered during a slow call, and cancelled calls get no answer. Oversized messages are refused. A closed stdout or Ctrl-C ends the server quietly.
 - Tools carry `title` and `annotations` (`readOnlyHint`, `destructiveHint`, `idempotentHint`, `openWorldHint`), and the description includes the operation's description and its method and path.
 - Tool results include `Content-Type`, `Location` and `Retry-After` when present, decode text with the response charset and summarise binary bodies. `--timeout` also limits the time to read the whole response body.
-- Hardening after a second review: a plain query value with `explode: false` is percent-encoded (before, `a&admin=1` added a parameter); an invalid or cut-short HTTP response is a tool error instead of an internal error or a silently short body; a deeply nested message or batch is a parse or request error instead of ending the server; at most 16 tool calls run or wait at once, and cancellations only track calls in flight.
+- Hardening after a second review: a plain query value with `explode: false` is percent-encoded (before, `a&admin=1` added a parameter); an invalid or cut-short HTTP response is a tool error instead of an internal error or a silently short body; a deeply nested message or batch is a parse or request error instead of ending the server; at most 16 tool calls run or wait at once (a call reusing the id of one in progress is refused, so it cannot get round the limit), and cancellations only track calls in flight.
 - A release workflow builds the wheel and sdist on `v*` tags and attaches them, with `SHA256SUMS.txt`, to a GitHub release. No PyPI publishing.
 
 ## 0.1.0 (not released)

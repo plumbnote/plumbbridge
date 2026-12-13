@@ -73,11 +73,17 @@ def _headers(pairs: List[str]) -> Dict[str, str]:
     return headers
 
 
+def _signature(op: Operation) -> str:
+    """lookup_stock(sku, warehouse?): the arguments an agent passes, optional ones marked with ?"""
+    required = op.input_schema.get("required", [])
+    return f"{op.name}({', '.join(n if n in required else n + '?' for n in op.input_schema.get('properties', {}))})"
+
+
 def _report(exposed: List[Operation], operations: List[Operation], skipped: List[str]) -> None:
     for op in operations:
         state = "exposed    " if op in exposed else "not exposed"
         hint = "" if op in exposed else f"  (add --tool {op.name})"
-        print(f"{state}  {op.method.upper()} {op.path} -> {op.name}{hint}", file=sys.stderr)
+        print(f"{state}  {op.method.upper()} {op.path} -> {_signature(op)}{hint}", file=sys.stderr)
         for note in op.notes:
             print(f"               note: {note}", file=sys.stderr)
     for line in skipped:
@@ -94,27 +100,62 @@ def _seconds(text: str) -> float:
     return value
 
 
+EXAMPLES = {
+    None: """examples:
+  plumbbridge tools openapi.json                       see which tools an agent would get
+  plumbbridge tools openapi.json --tool create_order   expose exactly this one (writes are opt-in)
+  plumbbridge config openapi.json --base-url https://api.example.com > mcp.json
+                                                       print a ready-to-paste MCP client config
+  plumbbridge serve openapi.json --base-url https://api.example.com --header-env Authorization=API_AUTH
+
+exit codes: 0 success (serve: the client closed its input); 1 tools: some operations were skipped;
+2 bad option or unreadable/invalid description; 3 I/O or unexpected error; 130 interrupted (Ctrl-C).""",
+    "tools": """examples:
+  plumbbridge tools openapi.json
+  plumbbridge tools openapi.json --tool lookup_stock --tool reserve_stock
+
+The JSON goes to stdout; the report (exposed, not exposed, skipped and why) goes to stderr.""",
+    "serve": """examples:
+  plumbbridge serve openapi.json
+  plumbbridge serve openapi.json --base-url https://api.example.com --header-env Authorization=API_AUTH
+
+Run by an MCP client, not by hand: it reads JSON-RPC on stdin. `plumbbridge config` prints the client entry.""",
+    "config": """examples:
+  plumbbridge config openapi.json
+  plumbbridge config openapi.json --name warehouse --base-url https://api.example.com \\
+      --header-env Authorization=WAREHOUSE_AUTH --tool lookup_stock
+
+Prints an "mcpServers" block, the format many MCP clients read, with absolute paths. It runs serve
+with the Python that ran this command, so install plumbbridge into it first.
+Secret values are never read: fill in the "env" placeholders yourself.""",
+}
+
+
 def main(argv: Optional[List[str]] = None) -> int:
     parser = argparse.ArgumentParser(
-        prog="plumbbridge", description="OpenAPI operations as agent tools.",
-        epilog="exit codes: 0 success (serve: the client closed its input); 1 tools: some operations were "
-               "skipped; 2 bad option or unreadable/invalid description; 3 I/O or unexpected error; "
-               "130 interrupted (Ctrl-C).")
+        prog="plumbbridge", description="OpenAPI operations as agent tools.", epilog=EXAMPLES[None],
+        formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--version", action="version", version=f"plumbbridge {__version__}")
     parser.add_argument("--debug", action="store_true",
                         help="show a traceback for unexpected errors (or set PLUMB_DEBUG=1)")
     commands = parser.add_subparsers(dest="command", required=True)
     for name, text in (("tools", "print the tool definitions as JSON, without calling anything"),
-                       ("serve", "serve the tools to an agent over MCP (stdio)")):
-        sub = commands.add_parser(name, help=text, description=text)
+                       ("serve", "serve the tools to an agent over MCP (stdio)"),
+                       ("config", "print an MCP client config entry that runs serve with these options")):
+        sub = commands.add_parser(name, help=text, description=text, epilog=EXAMPLES[name],
+                                  formatter_class=argparse.RawDescriptionHelpFormatter)
         sub.add_argument("spec", help="OpenAPI 3 description (JSON file)")
         sub.add_argument("--tool", action="append", default=[], metavar="NAME",
                          help="expose exactly this operation (repeatable). Default: every GET and HEAD operation")
-    sub.add_argument("--base-url", help="API root to call. Default: the first server in the description. "
-                                         "Required with --header-env")
-    sub.add_argument("--header-env", action="append", default=[], metavar="HEADER=ENV_VARIABLE",
-                     help="send HEADER with the value of ENV_VARIABLE on every request (repeatable)")
-    sub.add_argument("--timeout", type=_seconds, default=30.0, help="seconds to wait for the API (default 30)")
+        if name == "tools":
+            continue
+        sub.add_argument("--base-url", help="API root to call. Default: the first server in the description. "
+                                             "Required with --header-env")
+        sub.add_argument("--header-env", action="append", default=[], metavar="HEADER=ENV_VARIABLE",
+                         help="send HEADER with the value of ENV_VARIABLE on every request (repeatable)")
+        sub.add_argument("--timeout", type=_seconds, default=30.0, help="seconds to wait for the API (default 30)")
+        if name == "config":
+            sub.add_argument("--name", help="server name in the config. Default: from the description's title")
     args = parser.parse_args(argv)  # a bad command line exits 2 here
     try:
         return _run(args)
@@ -156,12 +197,46 @@ def _run(args: argparse.Namespace) -> int:
         raise SpecError("--header-env needs --base-url: credentials are only sent to a host you name "
                         "yourself, never to the description's servers entry")
     if not exposed:
-        raise SpecError("no operations are exposed, so the agent would get no tools. Name one with --tool NAME")
-    bridge = Bridge(exposed, _base_url(spec, args.base_url), _headers(args.header_env), args.timeout)
+        available = ", ".join(op.name for op in operations) or "none in this description"
+        raise SpecError(f"no operations are exposed, so the agent would get no tools. "
+                        f"Name one with --tool NAME (available: {available})")
+    base_url = _base_url(spec, args.base_url)
+    if args.command == "config":
+        print(json.dumps(_client_config(spec, args), indent=2))
+        return 0
+    bridge = Bridge(exposed, base_url, _headers(args.header_env), args.timeout)
     print(f"plumbbridge {__version__}: serving {len(exposed)} tool{'' if len(exposed) == 1 else 's'} for {bridge.base_url} on stdio",
           file=sys.stderr)
     bridge.serve(sys.stdin.buffer, sys.stdout.buffer)
     return 0  # the client closed its input: a normal stop
+
+
+def _client_config(spec: dict, args: argparse.Namespace) -> dict:
+    """The "mcpServers" entry that runs `serve` with the same options, for pasting into an MCP client."""
+    for pair in args.header_env:  # checked like serve, but the value is never read: it may not be set here
+        header, _, variable = pair.partition("=")
+        if not header or not variable:
+            raise SpecError(f"--header-env expects HEADER=ENV_VARIABLE, got {pair!r}")
+        if not _TOKEN.match(header):
+            raise SpecError(f"header name for {variable} is not a valid HTTP header name")
+    serve = ["-m", "plumbbridge", "serve", os.path.abspath(args.spec)]
+    for name in dict.fromkeys(args.tool):
+        serve += ["--tool", name]
+    if args.base_url:
+        serve += ["--base-url", args.base_url]
+    for pair in args.header_env:
+        serve += ["--header-env", pair]
+    if args.timeout != 30.0:
+        serve += ["--timeout", f"{args.timeout:g}"]
+    info = spec.get("info")
+    title = str(info.get("title") or "") if isinstance(info, dict) else ""
+    name = args.name or re.sub(r"[^a-z0-9]+", "-", title.lower()).strip("-") or "plumbbridge"
+    # this Python, not a bare "plumbbridge": MCP clients often start servers without the shell's PATH
+    entry: Dict[str, object] = {"command": sys.executable, "args": serve}
+    if args.header_env:
+        entry["env"] = {pair.partition("=")[2]: f"<value of the {pair.partition('=')[0]} header>"
+                        for pair in args.header_env}
+    return {"mcpServers": {name: entry}}
 
 
 if __name__ == "__main__":

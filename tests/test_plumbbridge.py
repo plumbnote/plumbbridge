@@ -9,6 +9,7 @@ import tempfile
 import threading
 import time
 import unittest
+from unittest import mock
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -638,12 +639,13 @@ class PassOneAuditTests(unittest.TestCase):
             b'{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":2}}',
             b'{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"slow"}}',
             b'{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"slow"}}',
+            b'{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"slow"}}',
             b'{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":{"not":"hashable"}}}',
             b'{"jsonrpc":"2.0","id":3,"method":"ping"}'])
-        by_id = {a["id"]: a for a in answers}
-        self.assertEqual([a["id"] for a in answers], [0, 2, 3, 1])  # end of input still answers the call in flight
-        self.assertEqual(by_id[2]["error"]["code"], -32000)
-        self.assertIn("result", by_id[1])
+        self.assertEqual([a["id"] for a in answers], [0, 2, 1, 3, 1])  # end of input still answers the call in flight
+        self.assertEqual(answers[1]["error"]["code"], -32000)
+        self.assertEqual(answers[2]["error"]["code"], -32600)  # reusing an in-flight id cannot grow the queue
+        self.assertIn("result", answers[4])
 
 
 class BaseUrlTests(unittest.TestCase):
@@ -693,7 +695,9 @@ class CliTests(unittest.TestCase):
         code, out, err = self.run_main("tools", FIXTURE)
         self.assertEqual(code, 0)
         self.assertEqual([tool["name"] for tool in json.loads(out)], ["lookup_stock"])
-        self.assertIn("not exposed  POST /stock/{sku}/reservations -> reserve_stock  (add --tool reserve_stock)", err)
+        self.assertIn("exposed      GET /stock/{sku} -> lookup_stock(sku, warehouse?)\n", err)
+        self.assertIn("not exposed  POST /stock/{sku}/reservations -> reserve_stock(sku, body)  "
+                      "(add --tool reserve_stock)", err)
         code, out, _ = self.run_main("tools", FIXTURE, "--tool", "reserve_stock")
         self.assertEqual([tool["name"] for tool in json.loads(out)], ["reserve_stock"])
 
@@ -724,6 +728,7 @@ class CliTests(unittest.TestCase):
                 (("serve", str(posts), "--tool", "make", "--header-env", "A=PLUMBBRIDGE_TEST_OK"),
                  "--header-env needs --base-url"),
                 (("serve", str(posts)), "no operations are exposed"),  # PB-21
+                (("serve", str(posts)), "Name one with --tool NAME (available: make)"),
                 (("serve", FIXTURE, "--timeout", "-5"), "above 0"),  # PB-20
                 (("serve", FIXTURE, "--timeout", "0"), "above 0"),
                 (("serve", FIXTURE, "--base-url", "http://x", "--header-env", "X(Bad)=PLUMBBRIDGE_TEST_OK"),
@@ -748,7 +753,6 @@ class CliTests(unittest.TestCase):
         self.assertIn("warning: 41 tools exposed", err)
 
     def test_exit_codes_follow_the_suite_table(self):
-        from unittest import mock
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         partial = Path(folder.name) / "partial.json"
@@ -780,6 +784,59 @@ class CliTests(unittest.TestCase):
         # 0: serve stops normally when the client closes its input
         with mock.patch.object(Bridge, "serve", return_value=None):
             self.assertEqual(self.run_main(*serve)[0], 0)
+
+    def test_help_shows_examples_for_every_command(self):
+        for argv in (("--help",), ("tools", "--help"), ("serve", "--help"), ("config", "--help")):
+            code, out, _ = self.run_main(*argv)
+            self.assertEqual(code, 0, argv)
+            self.assertIn("examples:\n  plumbbridge ", out, argv)
+        self.assertIn("exit codes: 0 success", self.run_main("--help")[1])
+
+    def test_config_prints_a_client_entry_without_reading_secrets(self):
+        with mock.patch.dict(os.environ, {"WAREHOUSE_AUTH": "Bearer SECRET-123"}):
+            code, out, err = self.run_main("config", FIXTURE, "--base-url", "https://w.example", "--tool", "lookup_stock",
+                                           "--tool", "lookup_stock", "--header-env", "Authorization=WAREHOUSE_AUTH",
+                                           "--timeout", "2.5")
+        self.assertEqual(code, 0, err)
+        self.assertIn("exposed      GET /stock/{sku} -> lookup_stock(sku, warehouse?)", err)
+        self.assertNotIn("SECRET", out + err)
+        self.assertEqual(json.loads(out), {"mcpServers": {"warehouse": {  # the name comes from info.title
+            "command": sys.executable,
+            "args": ["-m", "plumbbridge", "serve", os.path.abspath(FIXTURE), "--tool", "lookup_stock",
+                     "--base-url", "https://w.example", "--header-env", "Authorization=WAREHOUSE_AUTH",
+                     "--timeout", "2.5"],
+            "env": {"WAREHOUSE_AUTH": "<value of the Authorization header>"}}}})
+        # only the options given are repeated; --name overrides the title
+        code, out, _ = self.run_main("config", FIXTURE, "--name", "stock", "--base-url", "http://x")
+        self.assertEqual((code, json.loads(out)["mcpServers"]["stock"]["args"][3:]),
+                         (0, [os.path.abspath(FIXTURE), "--base-url", "http://x"]))
+
+    def test_config_refuses_what_serve_would_refuse(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        posts = Path(folder.name) / "posts.json"
+        posts.write_text(json.dumps(spec_with({"/x": {"post": {"operationId": "make"}}})), encoding="utf-8")
+        for argv, message in (
+                (("config", FIXTURE, "--header-env", "Authorization=X"), "--header-env needs --base-url"),
+                (("config", FIXTURE, "--base-url", "http://x", "--header-env", "Authorization"), "HEADER=ENV_VARIABLE"),
+                (("config", FIXTURE, "--base-url", "http://x", "--header-env", "X(Bad)=X"), "not a valid HTTP header"),
+                (("config", str(posts), "--base-url", "http://x"), "(available: make)"),
+                (("config", str(posts), "--tool", "make"), "Pass --base-url")):
+            code, out, err = self.run_main(*argv)
+            self.assertEqual((code, out), (2, ""), argv)
+            self.assertIn(message, err)
+
+    def test_config_entry_starts_a_working_server(self):
+        code, out, _ = self.run_main("config", FIXTURE, "--base-url", "http://127.0.0.1:1")
+        entry = json.loads(out)["mcpServers"]["warehouse"]
+        requests = [{"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-06-18"}},
+                    {"jsonrpc": "2.0", "method": "notifications/initialized"},
+                    {"jsonrpc": "2.0", "id": 2, "method": "tools/list"}]
+        done = subprocess.run([entry["command"]] + entry["args"], cwd=str(ROOT), capture_output=True, timeout=30,
+                              input="".join(json.dumps(r) + "\n" for r in requests).encode())
+        self.assertEqual(done.returncode, 0, done.stderr)
+        answers = {a["id"]: a for a in map(json.loads, done.stdout.splitlines())}
+        self.assertEqual([t["name"] for t in answers[2]["result"]["tools"]], ["lookup_stock"])
 
     def test_version(self):
         code, out, _ = self.run_main("--version")
