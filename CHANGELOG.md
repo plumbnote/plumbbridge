@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [0.2.1] - 2026-12-13
 
 - TUI, Try a call: arguments are pre-filled with a working example (the description's example, default or first enum value, else a value of the right type, never an empty string), so the first Send on the bundled sample answers HTTP 200 instead of being rejected. A line above the arguments says where Send goes: the simulated warehouse API, which the app starts by itself for the bundled sample, or the base URL.
 - A parameter's own `example` (or the first of its `examples`) is now kept in its argument schema, so agents and the TUI see what a valid value looks like.

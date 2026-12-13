@@ -3,12 +3,12 @@
 #   curl -fsSL https://raw.githubusercontent.com/plumbnote/plumbbridge/main/install.sh | sh
 #
 # Env overrides:
-#   PLUMBBRIDGE_REF     git ref to install (default: v0.2.0, the release tag; main for the latest code)
+#   PLUMBBRIDGE_REF     git ref to install (default: v0.2.1, the release tag; main for the latest code)
 #   PLUMBBRIDGE_SOURCE  pip-installable source (default: the GitHub repo at PLUMBBRIDGE_REF)
 #   PLUMBBRIDGE_HOME    venv location when neither pipx nor uv is available (default: ~/.local/share/plumbbridge)
 set -eu
 
-REF="${PLUMBBRIDGE_REF:-v0.2.0}"
+REF="${PLUMBBRIDGE_REF:-v0.2.1}"
 SRC="${PLUMBBRIDGE_SOURCE:-git+https://github.com/plumbnote/plumbbridge.git@$REF}"
 BIN_DIR="$HOME/.local/bin"
 
