@@ -8,8 +8,9 @@ dynamic = ["version"]
 description = "OpenAPI operations as agent tools"
 readme = "README.md"
 license = "MIT"
-requires-python = ">=3.9"
-authors = [{ name = "Plumbnote" }]
+license-files = ["LICENSE"]
+requires-python = ">=3.11"
+authors = [{ name = "Nikolas Stepan / Plumbnote" }]
 keywords = ["openapi", "model-context-protocol", "tool-calling", "developer-tools"]
 dependencies = []
 classifiers = [
@@ -19,8 +20,6 @@ classifiers = [
     "Operating System :: OS Independent",
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3 :: Only",
-    "Programming Language :: Python :: 3.9",
-    "Programming Language :: Python :: 3.10",
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",

@@ -137,7 +137,12 @@ class Bridge:
                 path = path.replace("{%s}" % name, quote(text, safe=""))
             elif op.locations.get(name) == "query" and value is not None:  # null: the parameter is left out
                 pairs = _query(name, value, name not in op.unexploded)
-                if pairs is None:
+                # an exploded object's keys become query names: one must not stand in for another parameter
+                exploded_object = isinstance(value, dict) and name not in op.unexploded
+                clash = [k for k in value if k != name and k in op.locations] if exploded_object else []
+                if clash:
+                    problem = f"arguments.{name}.{clash[0]} has the name of another declared parameter"
+                elif pairs is None:
                     problem = f"arguments.{name} contains nested arrays, objects or nulls, which cannot be sent in a query"
                 else:
                     # an array or object already joined with literal commas (explode: false) is not quoted again;

@@ -362,9 +362,9 @@ def _setup_client(client: str, name: str, entry: dict, print_only: bool) -> int:
         words = ["opencode", "mcp", "add", name, "--", *command]
     print(_command_line(words))
     if env:
-        where = "the --env values in this command" if client != "opencode" else \
-            f"the env value{'s' if len(env) > 1 else ''} ({', '.join(env)}) in OpenCode's config afterwards"
-        print(f"Replace the placeholders: {where}. PlumbBridge never writes a secret.", file=sys.stderr)
+        what = "Replace the placeholders: the --env values in this command." if client != "opencode" else \
+            f"OpenCode's mcp add takes no env values: set {', '.join(env)} under \"environment\" in opencode.json (see the README)."
+        print(f"{what} PlumbBridge never writes a secret.", file=sys.stderr)
     print("Run this command yourself; PlumbBridge does not run it.", file=sys.stderr)
     return 0
 

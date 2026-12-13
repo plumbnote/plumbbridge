@@ -15,10 +15,10 @@ curl -fsSL https://raw.githubusercontent.com/plumbnote/plumbbridge/main/install.
 ```
 
 ```sh
-pipx install git+https://github.com/plumbnote/plumbbridge.git                               # any OS, with pipx
+pipx install git+https://github.com/plumbnote/plumbbridge.git@v0.1.0                        # any OS, with pipx
 ```
 
-The installers need Python 3.9+ and Git. They use `pipx` or `uv` when available, otherwise a private virtualenv (`~/.local/share/plumbbridge` or `%LOCALAPPDATA%\plumbbridge`), and never touch your system Python. They install the `main` branch: PlumbBridge has no release yet. Both scripts are short: [install.sh](install.sh) · [install.ps1](install.ps1).
+The installers need Python 3.11+ and Git. They use `pipx` or `uv` when available, otherwise a private virtualenv (`~/.local/share/plumbbridge` or `%LOCALAPPDATA%\plumbbridge`), and never touch your system Python. They install the `v0.1.0` release tag; set `PLUMBBRIDGE_REF=main` to install the latest code instead. Both scripts are short: [install.sh](install.sh) · [install.ps1](install.ps1).
 
 ## First run
 
@@ -107,9 +107,25 @@ One command per client, shown with the warehouse sample from the demo (use your 
 | Claude Code | `... --client claude-code` | prints the `claude mcp add --scope user ...` command to run |
 | Codex | `... --client codex` | prints the `codex mcp add ...` command to run |
 | Gemini CLI | `... --client gemini` | adds it to `~/.gemini/settings.json` |
-| OpenCode | `... --client opencode` | prints the `opencode mcp add ...` command to run |
+| OpenCode | `... --client opencode` | prints the `opencode mcp add ...` command to run (headers: see below) |
 
 Writing keeps every other server and setting, saves a `.bak` copy first, and refuses (exit `2`, nothing changed) a file that is not valid JSON; running it twice gives the same file. Add `--print` to see the JSON without writing. Restart the client afterwards. With `--header-env`, the entry holds a placeholder such as `"WAREHOUSE_AUTH": "<value of the Authorization header>"`: fill in the real value in the client's config (or in the printed command) yourself. PlumbBridge never reads or writes a secret.
+
+OpenCode's `mcp add` takes no environment values, so with `--header-env` set the variable by hand in `opencode.json` (`~/.config/opencode/opencode.json`, or the project's) under `environment`:
+
+```json
+{
+  "mcp": {
+    "warehouse": {
+      "type": "local",
+      "command": ["/path/to/python", "-m", "plumbbridge", "serve", "/path/to/warehouse.json",
+                  "--base-url", "https://warehouse.example.com",
+                  "--header-env", "Authorization=WAREHOUSE_AUTH"],
+      "environment": { "WAREHOUSE_AUTH": "Bearer <your token>" }
+    }
+  }
+}
+```
 
 The tools are your API's operations, one per `operationId` (`lookup_stock` for the sample), GET and HEAD only unless you name others with `--tool`. Check them first with `plumbbridge tools warehouse.json`.
 
@@ -224,14 +240,14 @@ In PlumbBridge:
 
 PlumbBridge is for developers who want an agent to use an existing HTTP API without writing a tool wrapper per endpoint. Standard-library Python, no dependencies, nothing leaves your machine except the API calls you configure.
 
-> **Status: early (0.1.0, unreleased).** The workflow above works and is tested. It has been exercised against the bundled sample and local test servers, not yet against large public API descriptions or a range of MCP clients. See [Limits](#limits).
+> **Status: early (0.1.0).** The workflow above works and is tested. It has been exercised against the bundled sample and local test servers, not yet against large public API descriptions or a range of MCP clients. See [Limits](#limits).
 
 ## Limits
 
 - OpenAPI 3.x in **JSON** only. Convert YAML first. Swagger 2.0 is not supported.
 - Only local references (`#/...`). An operation whose parameters or request body use an external or recursive reference is skipped with a reason. Response schemas are never read.
 - Path and query parameters, and JSON request bodies (`application/json` or `application/*+json`, with or without parameters such as `charset`). Operations with required header or cookie parameters, or a required body of another media type, are skipped. Optional ones are left out of the tool and listed as `note:` lines in the report.
-- Serialization: the OpenAPI defaults only. Query parameters use `form` style (arrays as repeated keys, or comma-separated with `explode: false`; objects as `key=value` pairs, or `name=k,v` with `explode: false`). Path parameters use `simple` style for single values. Operations using `deepObject`, `matrix`, `label`, `spaceDelimited` or `pipeDelimited`, or an array or object path parameter, are skipped. A `null` query argument leaves the parameter out. Values are always percent-encoded, so `&`, `=` or `#` in a value cannot add parameters; `allowReserved` is ignored (reserved characters are sent encoded).
+- Serialization: the OpenAPI defaults only. Query parameters use `form` style (arrays as repeated keys, or comma-separated with `explode: false`; objects as `key=value` pairs, or `name=k,v` with `explode: false`). Path parameters use `simple` style for single values. Operations using `deepObject`, `matrix`, `label`, `spaceDelimited` or `pipeDelimited`, or an array or object path parameter, are skipped. A `null` query argument leaves the parameter out. A call is refused if a key of an object query argument (with `explode`) has the name of another declared parameter. Values are always percent-encoded, so `&`, `=` or `#` in a value cannot add parameters; `allowReserved` is ignored (reserved characters are sent encoded).
 - `readOnly` properties are removed from request body schemas. OpenAPI 3.0 `nullable: true` becomes a `["<type>", "null"]` type list.
 - Operations or path items with their own `servers` are skipped: their requests and credentials would go to another host. Description paths with `.` or `..` segments, or encoded dots, slashes or backslashes, are skipped.
 - `trace` and the other write methods are only exposed when named with `--tool`.

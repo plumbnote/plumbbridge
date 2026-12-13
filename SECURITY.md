@@ -2,11 +2,11 @@
 
 ## Supported versions
 
-PlumbBridge has no release yet. Fixes go to `main`.
+Only the latest release gets security fixes.
 
 ## Reporting a vulnerability
 
-Report privately through GitHub: **Security → Report a vulnerability** on the repository page. Do not open a public issue or pull request for an unfixed vulnerability. Include what you found, how to reproduce it, and the output of `plumbbridge --version`.
+Report it privately through GitHub private vulnerability reporting: <https://github.com/plumbnote/plumbbridge/security/advisories/new>. Do not open a public issue or pull request for an unfixed vulnerability. Include what you found, how to reproduce it, and the output of `plumbbridge --version`. You will get a first reply within 7 days.
 
 ## What counts as a security issue
 
