@@ -2,7 +2,7 @@
 #   irm https://raw.githubusercontent.com/plumbnote/plumbbridge/main/install.ps1 | iex
 #
 # Env overrides:
-#   PLUMBBRIDGE_REF     git ref to install (default: main)
+#   PLUMBBRIDGE_REF     git ref to install (default: v0.1.0, the release tag; main for the latest code)
 #   PLUMBBRIDGE_SOURCE  pip-installable source (default: the GitHub repo at PLUMBBRIDGE_REF)
 #   PLUMBBRIDGE_HOME    venv location when neither pipx nor uv is available (default: %LOCALAPPDATA%\plumbbridge)
 
@@ -10,8 +10,7 @@
 & {
     $ErrorActionPreference = 'Stop'
 
-    $ref = if ($env:PLUMBBRIDGE_REF) { $env:PLUMBBRIDGE_REF } else { 'main' }
-    if ($ref -eq 'main') { Write-Host 'plumbbridge-install: note: installing the main branch (PlumbBridge has no release yet)' }
+    $ref = if ($env:PLUMBBRIDGE_REF) { $env:PLUMBBRIDGE_REF } else { 'v0.1.0' }
     $src = if ($env:PLUMBBRIDGE_SOURCE) { $env:PLUMBBRIDGE_SOURCE } else { "git+https://github.com/plumbnote/plumbbridge.git@$ref" }
 
     function Write-Step($msg) { Write-Host "plumbbridge-install: $msg" }
@@ -24,17 +23,17 @@
         if ($LASTEXITCODE -ne 0) { throw "command failed ($LASTEXITCODE): $($args -join ' ')" }
     }
 
-    # Find Python 3.9+; skip the Microsoft Store "python" stub, which fails the version check.
+    # Find Python 3.11+; skip the Microsoft Store "python" stub, which fails the version check.
     $py = $null
     foreach ($cand in @(@('py', '-3'), @('python'), @('python3'))) {
         if (-not (Test-Cmd $cand[0])) { continue }
         $extra = @($cand | Select-Object -Skip 1)
         try {
-            & $cand[0] @extra -c 'import sys; sys.exit(0 if sys.version_info >= (3, 9) else 1)' 2>$null | Out-Null
+            & $cand[0] @extra -c 'import sys; sys.exit(0 if sys.version_info >= (3, 11) else 1)' 2>$null | Out-Null
             if ($LASTEXITCODE -eq 0) { $py = $cand; break }
         } catch { }
     }
-    if (-not $py) { throw 'Python 3.9+ is required: https://www.python.org/downloads/ (or: winget install Python.Python.3.12)' }
+    if (-not $py) { throw 'Python 3.11+ is required: https://www.python.org/downloads/ (or: winget install Python.Python.3.12)' }
     $pyExe = (& $py[0] @(@($py | Select-Object -Skip 1)) -c 'import sys; print(sys.executable)').Trim()
 
     if ($src -like 'git+*' -and -not (Test-Cmd 'git')) {

@@ -1,7 +1,7 @@
 name: Release
 
 # Builds the wheel and sdist for a v* tag and attaches them to a GitHub release.
-# There is deliberately no PyPI publishing step.
+# PyPI publishing is separate: publish.yml runs after this workflow succeeds for a v*.*.* tag.
 
 on:
   push:

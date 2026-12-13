@@ -3,15 +3,12 @@
 #   curl -fsSL https://raw.githubusercontent.com/plumbnote/plumbbridge/main/install.sh | sh
 #
 # Env overrides:
-#   PLUMBBRIDGE_REF     git ref to install (default: main)
+#   PLUMBBRIDGE_REF     git ref to install (default: v0.1.0, the release tag; main for the latest code)
 #   PLUMBBRIDGE_SOURCE  pip-installable source (default: the GitHub repo at PLUMBBRIDGE_REF)
 #   PLUMBBRIDGE_HOME    venv location when neither pipx nor uv is available (default: ~/.local/share/plumbbridge)
 set -eu
 
-REF="${PLUMBBRIDGE_REF:-main}"
-if [ "$REF" = main ]; then
-    printf '%s\n' "plumbbridge-install: note: installing the main branch (PlumbBridge has no release yet)"
-fi
+REF="${PLUMBBRIDGE_REF:-v0.1.0}"
 SRC="${PLUMBBRIDGE_SOURCE:-git+https://github.com/plumbnote/plumbbridge.git@$REF}"
 BIN_DIR="$HOME/.local/bin"
 
@@ -21,12 +18,12 @@ die() { say "error: $*" >&2; exit 1; }
 PY=""
 for cand in python3 python; do
     if command -v "$cand" >/dev/null 2>&1 &&
-        "$cand" -c 'import sys; sys.exit(0 if sys.version_info >= (3, 9) else 1)' >/dev/null 2>&1; then
+        "$cand" -c 'import sys; sys.exit(0 if sys.version_info >= (3, 11) else 1)' >/dev/null 2>&1; then
         PY="$cand"
         break
     fi
 done
-[ -n "$PY" ] || die "Python 3.9+ is required (https://www.python.org/downloads/)."
+[ -n "$PY" ] || die "Python 3.11+ is required (https://www.python.org/downloads/)."
 case "$SRC" in git+*) command -v git >/dev/null 2>&1 || die "git is required (https://git-scm.com/downloads)." ;; esac
 
 if command -v pipx >/dev/null 2>&1; then
