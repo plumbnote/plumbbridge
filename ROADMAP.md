@@ -7,9 +7,11 @@ What is done, what is next, and what PlumbBridge will not do. Dates are not prom
 - 0.1.0: OpenAPI 3 JSON to MCP tools over stdio; read-only by default, writes opt-in with `--tool`;
   credentials from the environment, only to a base URL you name; `config --client` for seven clients;
   a Claude Skill; one-line installers.
-- Since 0.1.0 (next release): `check` with Markdown, JSON, JUnit and HTML reports; a GitHub Action;
+- 0.2.0: `check` with Markdown, JSON, JUnit and HTML reports; a GitHub Action;
   MCP resources (`plumbbridge://guide`, `plumbbridge://spec`), prompts and a reference tool; a Claude
-  Code plugin; an MCP Registry entry; `plumbbridge guide`; a daily update check you can turn off.
+  Code plugin; an MCP Registry entry; `plumbbridge guide`; a daily update check you can turn off;
+  the Plumbnote terminal look; the full-screen terminal app (`plumbbridge tui`, `plumbbridge[tui]`)
+  and a Start Menu shortcut from the Windows installer.
 
 ## Next
 

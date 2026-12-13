@@ -95,5 +95,5 @@ See [MCP reference](MCP.md).
 ## MCP Registry
 
 PlumbBridge is described for the official MCP Registry as `io.github.plumbnote/plumbbridge`
-([server.json](https://github.com/plumbnote/plumbbridge/blob/main/server.json)); a release after
-0.1.0 is listed there automatically.
+([server.json](https://github.com/plumbnote/plumbbridge/blob/main/server.json)); each release
+from 0.2.0 on is listed there automatically.
