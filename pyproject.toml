@@ -13,9 +13,6 @@ requires-python = ">=3.11"
 authors = [{ name = "Nikolas Stepan / Plumbnote" }]
 keywords = ["openapi", "model-context-protocol", "tool-calling", "developer-tools"]
 dependencies = []
-
-[project.optional-dependencies]
-tui = ["textual>=1.0"]
 classifiers = [
     "Development Status :: 3 - Alpha",
     "Environment :: Console",
@@ -30,6 +27,9 @@ classifiers = [
     "Topic :: Software Development :: Libraries",
     "Topic :: Internet :: WWW/HTTP",
 ]
+
+[project.optional-dependencies]
+tui = ["textual>=1.0"]
 
 [project.urls]
 Homepage = "https://github.com/plumbnote/plumbbridge"
