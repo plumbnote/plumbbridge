@@ -842,7 +842,8 @@ class CliTests(unittest.TestCase):
             self.assertEqual((code, "Traceback" in err), (3, shown), value)
 
     def test_help_shows_examples_for_every_command(self):
-        for argv in (("--help",), ("tools", "--help"), ("serve", "--help"), ("config", "--help")):
+        for argv in (("--help",), ("tools", "--help"), ("serve", "--help"), ("config", "--help"),
+                     ("skill", "--help")):
             code, out, _ = self.run_main(*argv)
             self.assertEqual(code, 0, argv)
             self.assertIn("examples:\n  plumbbridge ", out, argv)
@@ -893,6 +894,101 @@ class CliTests(unittest.TestCase):
         self.assertEqual(done.returncode, 0, done.stderr)
         answers = {a["id"]: a for a in map(json.loads, done.stdout.splitlines())}
         self.assertEqual([t["name"] for t in answers[2]["result"]["tools"]], ["lookup_stock"])
+
+    def fake_home(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        home = Path(folder.name)
+        patcher = mock.patch.dict(os.environ, {"HOME": str(home), "USERPROFILE": str(home),
+                                               "APPDATA": str(home / "AppData")})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        return home
+
+    def test_config_client_writes_merges_and_is_idempotent(self):
+        home = self.fake_home()
+        setup = ("config", FIXTURE, "--base-url", "https://w.example", "--header-env", "Authorization=WH_AUTH")
+        with mock.patch.dict(os.environ, {"WH_AUTH": "Bearer SECRET-9"}):
+            for client in ("claude-desktop", "cursor", "gemini"):
+                code, out, err = self.run_main(*setup, "--client", client)
+                self.assertEqual(code, 0, err)
+                path = Path(out.split(" to ", 1)[1].splitlines()[0])
+                self.assertTrue(str(path).startswith(str(home)), path)
+                self.assertIn("Restart ", out)
+                written = path.read_text(encoding="utf-8")
+                self.assertNotIn("SECRET", out + err + written)
+                entry = json.loads(written)["mcpServers"]["warehouse"]
+                self.assertEqual(entry["command"], sys.executable)
+                self.assertEqual(entry["env"], {"WH_AUTH": "<value of the Authorization header>"})
+                # a second run gives the same file and no backup
+                self.assertEqual(self.run_main(*setup, "--client", client)[0], 0)
+                self.assertEqual(path.read_text(encoding="utf-8"), written)
+                self.assertFalse(path.with_name(path.name + ".bak").exists())
+        # an existing file keeps its other keys and servers, and gets a .bak first
+        cursor = home / ".cursor" / "mcp.json"
+        before = json.dumps({"theme": "dark", "mcpServers": {"other": {"command": "x"}}})
+        cursor.write_text(before, encoding="utf-8")
+        self.assertEqual(self.run_main("config", FIXTURE, "--base-url", "http://x", "--client", "cursor")[0], 0)
+        data = json.loads(cursor.read_text(encoding="utf-8"))
+        self.assertEqual((data["theme"], sorted(data["mcpServers"])), ("dark", ["other", "warehouse"]))
+        self.assertEqual(cursor.with_name("mcp.json.bak").read_text(encoding="utf-8"), before)
+        # --print writes nothing
+        gone = home / ".gemini" / "settings.json"
+        gone.unlink()
+        code, out, _ = self.run_main("config", FIXTURE, "--base-url", "http://x", "--client", "gemini", "--print")
+        self.assertEqual((code, list(json.loads(out)["mcpServers"]), gone.exists()), (0, ["warehouse"], False))
+
+    def test_config_client_refuses_an_invalid_file_and_changes_nothing(self):
+        home = self.fake_home()
+        cursor = home / ".cursor" / "mcp.json"
+        cursor.parent.mkdir(parents=True)
+        for text in ("{not json", "[1]", '{"mcpServers": []}'):
+            cursor.write_text(text, encoding="utf-8")
+            code, _, err = self.run_main("config", FIXTURE, "--base-url", "http://x", "--client", "cursor")
+            self.assertEqual(code, 2, text)
+            self.assertIn("fix or move it, then run this again", err)
+            self.assertEqual(err.count("plumbbridge: error:"), 1)
+            self.assertEqual(cursor.read_text(encoding="utf-8"), text)
+            self.assertFalse(cursor.with_name("mcp.json.bak").exists())
+
+    def test_config_client_prints_commands_for_cli_agents_and_vscode(self):
+        home = self.fake_home()
+        setup = ("config", FIXTURE, "--base-url", "http://x", "--header-env", "Authorization=WH_AUTH")
+        for client, start in (("claude-code", "claude mcp add --scope user --env "), ("codex", "codex mcp add warehouse --env "),
+                              ("opencode", "opencode mcp add warehouse -- ")):
+            code, out, err = self.run_main(*setup, "--client", client)
+            self.assertEqual(code, 0, err)
+            self.assertTrue(out.startswith(start), out)
+            self.assertIn(" -m plumbbridge serve ", out)
+            self.assertIn("does not run it", err)
+        code, out, _ = self.run_main(*setup, "--client", "vscode")
+        server = json.loads(out)["servers"]["warehouse"]
+        self.assertEqual((code, server["type"], server["command"], server["args"][:3]),
+                         (0, "stdio", sys.executable, ["-m", "plumbbridge", "serve"]))
+        self.assertEqual(list(home.iterdir()), [])  # printing clients write nothing
+
+    def test_skill_is_packaged_with_frontmatter_and_installs(self):
+        home = self.fake_home()
+        code, out, _ = self.run_main("skill", "path")
+        packaged = Path(out.strip())
+        text = packaged.read_text(encoding="utf-8")
+        self.assertEqual(code, 0)
+        self.assertTrue(text.startswith("---\n"))
+        front, body = text[4:].split("\n---\n", 1)
+        fields = dict(line.split(": ", 1) for line in front.splitlines())
+        self.assertEqual(fields["name"], "plumbbridge")
+        self.assertGreater(len(fields["description"]), 40)
+        self.assertLessEqual(len(body.splitlines()), 80)
+        for command in ("plumbbridge demo", "--tool", "--client"):
+            self.assertIn(command, body)
+        target = home / ".claude" / "skills" / "plumbbridge" / "SKILL.md"
+        for _ in range(2):  # idempotent
+            self.assertEqual(self.run_main("skill", "install")[0], 0)
+        self.assertEqual(target.read_text(encoding="utf-8"), text)
+        self.assertFalse(target.with_name("SKILL.md.bak").exists())
+        target.write_text("old", encoding="utf-8")
+        self.run_main("skill", "install")
+        self.assertEqual(target.with_name("SKILL.md.bak").read_text(encoding="utf-8"), "old")
 
     def test_infinite_timeout_is_refused_and_config_keeps_the_exact_timeout(self):
         for value in ("inf", "nan"):
