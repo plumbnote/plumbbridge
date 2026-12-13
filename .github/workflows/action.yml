@@ -1,0 +1,53 @@
+name: GitHub Action self-test
+# Runs the repository's own action.yml exactly as users call it, installing this checkout
+# (package: .) so the action is tested against the code in the pull request.
+on:
+  push:
+    branches: [main]
+    paths: [action.yml, plumbbridge/**, examples/**, scripts/action_comment.py, .github/workflows/action.yml]
+  pull_request:
+    paths: [action.yml, plumbbridge/**, examples/**, scripts/action_comment.py, .github/workflows/action.yml]
+permissions:
+  contents: read
+  pull-requests: write # the second step demonstrates the sticky results comment
+jobs:
+  action:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Clean description
+        id: clean
+        uses: ./
+        with:
+          spec: examples/warehouse/warehouse.json
+          tools: lookup_stock reserve_stock
+          package: .
+          out: reports/clean
+          artifact-name: action-clean
+          comment: 'false'
+      - name: Skipped operations are reported without failing the step
+        id: problems
+        uses: ./
+        with:
+          spec: examples/check-report/openapi.json
+          package: .
+          python-version: ''
+          out: reports/problems
+          artifact-name: action-problems
+          fail-on-skipped: 'false'
+      - name: Check outputs and reports
+        env:
+          CLEAN: ${{ steps.clean.outputs.passed }}
+          PROBLEMS: ${{ steps.problems.outputs.passed }}
+          PROBLEMS_CODE: ${{ steps.problems.outputs.exit-code }}
+        run: |
+          test "$CLEAN" = true
+          test "$PROBLEMS" = false
+          test "$PROBLEMS_CODE" = 1
+          for f in report.md report.json report.xml report.html; do test -s "reports/problems/$f"; done
+          grep -q "is used twice" reports/problems/report.md
+          python -c "import json; d = json.load(open('reports/clean/report.json')); assert d['summary']['exposed'] == 2, d"
+          python -c "import xml.etree.ElementTree as E; assert E.parse('reports/problems/report.xml').getroot().get('failures') == '2'"

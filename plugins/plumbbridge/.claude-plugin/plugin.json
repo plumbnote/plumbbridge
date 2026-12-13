@@ -1,0 +1,11 @@
+{
+  "name": "plumbbridge",
+  "version": "0.1.0",
+  "description": "Turn an HTTP API's OpenAPI description into MCP tools an agent can call. Read-only by default; write operations are opt-in.",
+  "author": { "name": "Plumbnote" },
+  "homepage": "https://plumbnote.github.io/plumbbridge/",
+  "repository": "https://github.com/plumbnote/plumbbridge",
+  "license": "MIT",
+  "keywords": ["openapi", "mcp", "api", "tools"],
+  "mcpServers": "./mcp.json"
+}

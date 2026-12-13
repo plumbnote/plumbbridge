@@ -1,0 +1,50 @@
+name: Pages
+# Builds the documentation site (docs/, Jekyll, with the blog in docs/_posts) on every pull request
+# that touches it, and publishes it to GitHub Pages from main.
+# One-time setup (founder): Settings > Pages > Source: "GitHub Actions". Until then the deploy job fails;
+# the build job still checks every change.
+on:
+  push:
+    branches: [main]
+    paths: [docs/**, .github/workflows/pages.yml]
+  pull_request:
+    paths: [docs/**, .github/workflows/pages.yml]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: pages-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/jekyll-build-pages@44a6e6beabd48582f863aeeb6cb2151cc1716697 # v1.0.13
+        with:
+          source: ./docs
+          destination: ./_site
+      - name: Check the site has its pages
+        run: |
+          for page in index.html QUICKSTART.html blog.html BENCHMARK.html PRIVACY.html; do test -s "_site/$page"; done
+          ls _site/2026/12/13/*.html
+      - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
+        with:
+          path: _site
+  deploy:
+    if: github.event_name != 'pull_request' && github.repository == 'plumbnote/plumbbridge' && github.ref == 'refs/heads/main'
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1

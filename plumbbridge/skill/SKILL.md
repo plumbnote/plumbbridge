@@ -39,6 +39,11 @@ Each has the operation's summary as description and a JSON input schema built fr
 query parameters and JSON body (`body`). Arguments are checked before any request is sent; API
 errors, redirects and network failures come back as tool errors you can read and explain.
 
+The server also offers the resource `plumbbridge://guide` (every tool, its arguments, how results and
+errors look), `plumbbridge://spec` (the description itself) and the prompts `explore_api`,
+`plan_call` and `explain_error`. A client without resources can call the read-only tool
+`plumbbridge_get_reference` with topic `guide`, `spec` or `example` instead.
+
 ## Why write tools are held back
 
 POST, PUT, PATCH, DELETE and TRACE can change data on the user's real system. PlumbBridge only
@@ -61,7 +66,10 @@ that, put PlumbGate's `mcp-proxy` in front (see the PlumbBridge README).
 | `tools` | `plumbbridge tools openapi.json --tool lookup_stock` |
 | `config` | `plumbbridge config openapi.json --base-url https://api.example.com --client cursor` |
 | `serve` | `plumbbridge serve openapi.json --base-url https://api.example.com` (started by the client) |
+| `check` | `plumbbridge check openapi.json --format junit --out plumbbridge.xml` (also markdown, json, html) |
+| `guide` | `plumbbridge guide start` (step-by-step walkthroughs) |
 | `skill` | `plumbbridge skill install` |
+| `update-check` | `plumbbridge update-check` (`--off` to stop the daily background check) |
 
-Exit codes: 0 success, 1 tools skipped some operations, 2 bad option or input, 3 I/O or internal
+Exit codes: 0 success, 1 tools or check skipped some operations, 2 bad option or input, 3 I/O or internal
 error, 130 Ctrl-C.

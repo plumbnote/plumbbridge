@@ -1,0 +1,11 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "plumbbridge",
+  "version": "0.1.0",
+  "description": "Turn an HTTP API's OpenAPI description into MCP tools an agent can call. Read-only by default; write operations are opt-in.",
+  "author": { "name": "Plumbnote" },
+  "homepage": "https://plumbnote.github.io/plumbbridge/",
+  "repository": "https://github.com/plumbnote/plumbbridge",
+  "license": "MIT",
+  "extensions": { "com.openai": { "interface": { "displayName": "PlumbBridge", "shortDescription": "OpenAPI operations as agent tools", "longDescription": "Serves the operations of the OpenAPI description named by PLUMBBRIDGE_SPEC as MCP tools, calling the API at PLUMBBRIDGE_BASE_URL. GET and HEAD only unless you opt in. Includes a skill on inspecting, choosing and connecting tools.", "developerName": "Plumbnote", "category": "Developer Tools", "defaultPrompt": "Summarise what this API lets you do with the bridged tools." } } }
+}
