@@ -183,6 +183,11 @@ def _operation(spec: Dict[str, Any], path: str, method: str, shared: List[Any], 
             unexploded.append(pname)
         if param.get("description") and "description" not in schema:
             schema["description"] = param["description"]
+        # a parameter's own example (or the first of its named examples) tells an agent what a valid value looks like
+        named = [e.get("value") for e in (param.get("examples") or {}).values()
+                 if isinstance(e, dict) and "value" in e] if isinstance(param.get("examples"), dict) else []
+        if "example" not in schema and ("example" in param or named):
+            schema["example"] = param["example"] if "example" in param else named[0]
         properties[pname] = schema
         locations[pname] = where
         if where == "path" or param.get("required"):

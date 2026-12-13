@@ -28,18 +28,29 @@ from textual import on, work
 from textual.app import App, ComposeResult
 from textual.binding import Binding
 from textual.containers import Horizontal, Vertical, VerticalScroll
+from textual.css.query import NoMatches
 from textual.screen import ModalScreen
 from textual.theme import Theme
-from textual.widgets import (Button, Footer, Input, Log, OptionList, Select, Static, TabbedContent, TabPane,
-                             TextArea)
+from textual.widgets import (
+    Button,
+    Footer,
+    Input,
+    Log,
+    OptionList,
+    Select,
+    Static,
+    TabbedContent,
+    TabPane,
+    TextArea,
+)
 from textual.widgets.option_list import Option
 
 from . import __version__, style, updater
 from .__main__ import _base_url, _client_config, _command_line, _headers, _setup_client
-from .demo import SAMPLE, SimulatedWarehouse
+from .demo import SAMPLE, STOCK, SimulatedWarehouse
 from .guide import TOPICS, print_all
 from .openapi import READ_ONLY, Operation, SpecError, build, load, select
-from .server import _NoRedirect, Bridge, check
+from .server import Bridge, _NoRedirect, check
 
 MAX_SPEC_BYTES = 5_000_000
 # Neutrals copied from plumbnote_common.design._NEUTRALS (0.2.x); accent and states come from style.TOKENS.
@@ -89,18 +100,39 @@ def fetch(url: str) -> str:
     return str(path)
 
 
-def skeleton(schema: Dict[str, Any]) -> Dict[str, Any]:
-    """Starting arguments for a call: each required argument with its example, default, first enum value or a blank."""
-    blanks = {"string": "", "integer": 0, "number": 0, "boolean": False, "array": [], "object": {}}
+def sample_value(name: str, schema: Any, samples: Dict[str, Any]) -> Any:
+    """A value that fits schema: a known sample, the description's example, default or first enum value, else one by type."""
+    schema = schema if isinstance(schema, dict) else {}
+    if name in samples:
+        return samples[name]
+    for key in ("example", "default", "const"):
+        if key in schema:
+            return schema[key]
+    for key in ("examples", "enum"):
+        if isinstance(schema.get(key), list) and schema[key]:
+            return schema[key][0]
+    kinds = [k for k in (schema.get("type") if isinstance(schema.get("type"), list) else [schema.get("type")]) if k != "null"]
+    kind = kinds[0] if kinds else ("object" if "properties" in schema else "string")
+    if kind == "object":
+        return skeleton(schema, samples)
+    if kind == "array":
+        return [sample_value(name, schema.get("items"), samples)] if schema.get("minItems") else []
+    if kind in ("integer", "number"):
+        return schema.get("minimum", 1) if isinstance(schema.get("minimum", 1), (int, float)) else 1
+    if kind == "boolean":
+        return False
+    # never "": an empty path segment is refused before sending, and most APIs reject an empty string
+    return FORMATS.get(schema.get("format"), name or "value")
+
+
+FORMATS = {"date": "2026-01-31", "date-time": "2026-01-31T12:00:00Z", "email": "name@example.com",
+           "uuid": "00000000-0000-4000-8000-000000000000", "uri": "https://example.com", "url": "https://example.com"}
+
+
+def skeleton(schema: Dict[str, Any], samples: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    """Starting arguments for a call: every required argument, filled with a value that fits its schema."""
     properties = schema.get("properties") or {}
-    filled = {}
-    for name in schema.get("required") or []:
-        prop = properties.get(name) or {}
-        kind = prop.get("type") if isinstance(prop.get("type"), str) else "string"
-        filled[name] = prop.get("example", prop.get("default", (prop.get("enum") or [blanks.get(kind, "")])[0]))
-        if kind == "object" and prop.get("properties") and filled[name] == {}:
-            filled[name] = skeleton(prop)
-    return filled
+    return {name: sample_value(name, properties.get(name), samples or {}) for name in schema.get("required") or []}
 
 
 def guide_text() -> str:
@@ -154,7 +186,7 @@ class BridgeApp(App):
     .bar > * { margin-right: 1; }
     #call-tool { width: 40; }
     #args { height: 8; }
-    #request { height: auto; padding: 0 1; }
+    #request, #api { height: auto; padding: 0 1; }
     #server-status { padding: 1 1; width: 1fr; }
     GuideScreen { align: center middle; }
     #guide { width: 90%; height: 90%; border: round $primary; background: $surface; padding: 0 1; }
@@ -203,6 +235,7 @@ class BridgeApp(App):
                     yield Select([], prompt="Tool", id="call-tool")
                     yield Button("Dry run", id="dry")
                     yield Button("Send", id="send", variant="warning")
+                yield Static(id="api")
                 yield TextArea("{}", id="args")
                 yield Static(id="request")
                 with VerticalScroll(id="response-scroll"):
@@ -318,17 +351,22 @@ class BridgeApp(App):
             *(("  ·  ", (f"{len(self.skipped)} skipped", "red")) if self.skipped else ())))
         self.show_detail()
         self.show_connect()
+        self.show_api()
 
     # tools ------------------------------------------------------------------------------------------
     def highlighted_op(self) -> Optional[Operation]:
-        index = self.query_one("#tools", OptionList).highlighted
+        try:
+            index = self.query_one("#tools", OptionList).highlighted
+        except NoMatches:  # a highlight event that arrives while the app closes
+            return None
         return self.operations[index] if index is not None and index < len(self.operations) else None
 
     @on(OptionList.OptionHighlighted, "#tools")
     def show_detail(self) -> None:
         op = self.highlighted_op()
         if op is None:
-            self.query_one("#detail", Static).update("No operations in this description.")
+            for detail in self.query("#detail"):
+                detail.update("No operations in this description.")
             return
         shown = op.name in self.names
         state = ("exposed: an agent gets this tool", "green") if shown else (
@@ -352,10 +390,25 @@ class BridgeApp(App):
         self.say(f"{verb} {op.name}." + (" Restart the server to apply." if self.server else ""), "success")
 
     # base URL and credentials ---------------------------------------------------------------------------
+    def is_sample(self) -> bool:
+        return bool(self.path) and Path(self.path).resolve() == Path(SAMPLE).resolve()
+
+    def show_api(self) -> None:
+        """Say in Try a call where Send goes, and that the sample's simulated API is already running."""
+        try:
+            base = self.base_url()
+        except SpecError as exc:
+            line = (f"API: not set. {exc}", "yellow")
+        else:
+            line = (f"API: simulated warehouse at {base}, started by the app; nothing leaves this machine. "
+                    f"Known SKUs: {', '.join(STOCK)}.", "green") if self.simulated and not \
+                self.query_one("#base", Input).value.strip() else (f"API: {base}. Send makes a real request to it.", "")
+        self.query_one("#api", Static).update(Text(*line))
+
     def base_url(self) -> str:
         """The API to call. The bundled sample has no server, so it gets the demo's simulated API on 127.0.0.1."""
         given = self.query_one("#base", Input).value.strip()
-        if not given and Path(self.path).resolve() == Path(SAMPLE).resolve():
+        if not given and self.is_sample():
             if self.simulated is None:
                 self.simulated = ThreadingHTTPServer(("127.0.0.1", 0), SimulatedWarehouse)
                 threading.Thread(target=self.simulated.serve_forever, daemon=True).start()
@@ -378,7 +431,9 @@ class BridgeApp(App):
     def pick_call(self, name: str) -> None:
         op = next((o for o in self.operations if o.name == name), None)
         if op:
-            self.query_one("#args", TextArea).text = json.dumps(skeleton(op.input_schema), indent=2)
+            # the bundled sample's simulated API knows only the demo's SKUs
+            samples = {"sku": next(iter(STOCK))} if self.is_sample() else {}
+            self.query_one("#args", TextArea).text = json.dumps(skeleton(op.input_schema, samples), indent=2)
             self.query_one("#request", Static).update(Text(f"{op.method.upper()} {op.path}  ·  {op.signature()}", style="dim"))
 
     def _call_input(self):
@@ -556,6 +611,7 @@ class BridgeApp(App):
     def inputs_changed(self) -> None:
         if self.operations:
             self.show_connect()
+            self.show_api()
 
     # app ----------------------------------------------------------------------------------------------
     def action_guide(self) -> None:

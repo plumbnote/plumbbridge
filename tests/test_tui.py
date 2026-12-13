@@ -19,6 +19,7 @@ os.environ["PLUMBBRIDGE_NO_UPDATE_CHECK"] = "1"
 
 from plumbbridge.__main__ import main  # noqa: E402
 from plumbbridge.openapi import SpecError  # noqa: E402
+from plumbbridge.server import check  # noqa: E402
 
 try:
     import textual
@@ -127,7 +128,7 @@ class TuiTests(unittest.TestCase):
             await pilot.pause()
             await pilot.pause()
             self.assertEqual(app.query_one("#call-tool", Select).value, "lookup_stock")
-            self.assertEqual(app.query_one("#args", TextArea).text.replace(" ", "").replace("\n", ""), '{"sku":""}')
+            self.assertEqual(app.query_one("#args", TextArea).text.replace(" ", "").replace("\n", ""), '{"sku":"A-100"}')
             app.query_one("#args", TextArea).text = '{"sku": 5}'
             app.query_one("#dry").press()
             self.assertTrue(await wait_for(pilot, lambda: "would be rejected before any request was sent"
@@ -139,6 +140,31 @@ class TuiTests(unittest.TestCase):
             app.query_one("#send").press()
             self.assertTrue(await wait_for(pilot, lambda: "HTTP 200" in text(app, "#response")))
             self.assertIn('"on_hand": 30', text(app, "#response"))
+
+    @aio
+    async def test_first_send_on_the_sample_works_without_editing(self):
+        async with BridgeApp().run_test(size=(120, 40)) as pilot:
+            app = pilot.app
+            await pilot.pause()
+            app.query_one("#tabs").active = "tab-call"
+            await pilot.pause()
+            self.assertIn('"sku": "A-100"', app.query_one("#args", TextArea).text)
+            self.assertIn("simulated warehouse at http://127.0.0.1:", text(app, "#api"))
+            self.assertIn("started by the app", text(app, "#api"))
+            await pilot.press("ctrl+s")
+            self.assertTrue(await wait_for(pilot, lambda: "HTTP 200" in text(app, "#response")), text(app, "#response"))
+
+    @aio
+    async def test_api_line_names_a_real_base_url_or_says_it_is_missing(self):
+        async with BridgeApp(base_url="https://api.example.com").run_test(size=(120, 40)) as pilot:
+            await pilot.pause()
+            self.assertIn("API: https://api.example.com. Send makes a real request", text(pilot.app, "#api"))
+            pilot.app.query_one("#base", Input).value = ""
+            pilot.app.query_one("#spec", Input).value = str(self.state / "own.json")
+            (self.state / "own.json").write_text(SAMPLE.read_text(encoding="utf-8"), encoding="utf-8")
+            pilot.app.query_one("#load").press()
+            self.assertTrue(await wait_for(pilot, lambda: "API: not set" in text(pilot.app, "#api")), text(pilot.app, "#api"))
+            self.assertNotIn("simulated", text(pilot.app, "#api"))  # only the bundled sample gets the simulated API
 
     @aio
     async def test_held_back_write_is_refused_until_exposed(self):
@@ -235,8 +261,17 @@ class TuiHelperTests(unittest.TestCase):
             "sku": {"type": "string", "example": "A-1"}, "kind": {"type": "string", "enum": ["a", "b"]},
             "body": {"type": "object", "required": ["units"], "properties": {"units": {"type": "integer"}}},
             "note": {"type": "string"}}}
-        self.assertEqual(skeleton(schema), {"sku": "A-1", "body": {"units": 0}, "kind": "a"})
+        self.assertEqual(skeleton(schema), {"sku": "A-1", "body": {"units": 1}, "kind": "a"})
 
+    def test_skeleton_never_prefills_an_empty_string(self):
+        schema = {"type": "object", "required": ["id", "day", "size", "tags", "on"], "properties": {
+            "id": {"type": "string"}, "day": {"type": "string", "format": "date"},
+            "size": {"type": ["integer", "null"], "minimum": 5}, "tags": {"type": "array", "minItems": 1,
+                                                                        "items": {"type": "string"}},
+            "on": {"type": "boolean", "default": True}}}
+        self.assertEqual(skeleton(schema), {"id": "id", "day": "2026-01-31", "size": 5, "tags": ["tags"], "on": True})
+        self.assertEqual(skeleton(schema, {"id": "X-9"})["id"], "X-9")
+        self.assertIsNone(check(skeleton(schema), schema))
 
 if __name__ == "__main__":
     unittest.main()

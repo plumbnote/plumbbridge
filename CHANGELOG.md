@@ -1,5 +1,11 @@
 # Changelog
 
+## [Unreleased]
+
+- TUI, Try a call: arguments are pre-filled with a working example (the description's example, default or first enum value, else a value of the right type, never an empty string), so the first Send on the bundled sample answers HTTP 200 instead of being rejected. A line above the arguments says where Send goes: the simulated warehouse API, which the app starts by itself for the bundled sample, or the base URL.
+- A parameter's own `example` (or the first of its `examples`) is now kept in its argument schema, so agents and the TUI see what a valid value looks like.
+- Fixed a rare error when the TUI closed while a tool list update was still queued.
+
 ## [0.2.0] - 2026-12-13
 
 - `plumbbridge tui` (also `plumbbridge-tui`): a full-screen terminal app on Textual, installed with the optional extra `plumbbridge[tui]`. Load a description from a file or an https:// URL, browse the tools and their input schemas, expose or hold back each one, dry-run or send a call, start and stop the MCP server with its log, copy the client config snippets, and open the guide with `?` (shown once on the first run). Plumbnote colours, light and dark. Without Textual it prints the install command and exits 3. See `docs/TUI.md`.

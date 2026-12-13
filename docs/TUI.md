@@ -31,7 +31,7 @@ and exits with code 3. `--tool NAME` and `--header-env HEADER=ENV_VARIABLE` work
 | Tab | What it does | Same as |
 |---|---|---|
 | Tools | Every operation: exposed (✓), held back (○) or skipped (✗, with the reason). The highlighted one shows its signature, description, notes and input schema. `e` exposes or holds it back. | `plumbbridge tools` / `check`, `--tool` |
-| Try a call | Pick a tool, edit its arguments (started from the required ones), then **Dry run** (`ctrl+r`) or **Send** (`ctrl+s`). | `tools/call` through the server's own code |
+| Try a call | Pick a tool and its arguments come pre-filled with a working example: the description's own example, default or first enum value, else a value of the right type (never an empty string). Edit them, then **Dry run** (`ctrl+r`) or **Send** (`ctrl+s`). A line above the arguments says where Send goes. | `tools/call` through the server's own code |
 | Server | Starts `plumbbridge serve` with the current options, speaks to it as an agent does (`initialize`, `tools/list`) and shows its log. **Stop** closes its input, as a client does. | `plumbbridge serve` |
 | Connect | The `mcpServers` entry, the `plumbbridge config ... --client claude-desktop` command, and the Claude Code, Codex and VS Code snippets. | `plumbbridge config` |
 
@@ -49,7 +49,8 @@ apply to calls, the server and the config. Press Enter in any of them, or **Load
 - **Credentials** are read from the environment variables you name, only with a base URL you typed
   yourself, and never shown. The config snippets carry placeholders, never values.
 - **The bundled sample** has no server of its own: calls and the server go to the demo's simulated
-  warehouse API on 127.0.0.1. For your own description, set the base URL (or let the description's
+  warehouse API on 127.0.0.1, which the app starts by itself when it loads the sample (nothing to start
+  first). Its arguments are pre-filled with a SKU it knows, so the first Send answers HTTP 200. For your own description, set the base URL (or let the description's
   first server be used).
 - **URLs**: only `https://` (or `http://` on this machine), no `user:password@`, no redirects, 5 MB at
   most. The file is saved in PlumbBridge's cache folder under `specs/` so `serve` and the config can
