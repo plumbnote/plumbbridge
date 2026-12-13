@@ -1,4 +1,5 @@
-"""A local MCP server (stdio) that answers tools/list and tools/call for the selected operations."""
+"""A local MCP server (stdio): tools/list and tools/call for the selected operations, plus reference
+resources and prompts (and a read-only reference tool for clients that only support tools)."""
 from __future__ import annotations
 
 import http.client
@@ -9,6 +10,7 @@ import time
 import urllib.error
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 from typing import Any, BinaryIO, Dict, List, Optional, Tuple
 from urllib.parse import quote, urlsplit
 
@@ -108,6 +110,66 @@ def _query(name: str, value: Any, explode: bool) -> Optional[List[Tuple[str, str
     return [(name, _text(value))]
 
 
+REFERENCE_TOOL = "plumbbridge_get_reference"
+INSTRUCTIONS = ("The tools of this server are operations of one HTTP API, bridged by PlumbBridge from its OpenAPI "
+                "description: each call sends one real request to {base}. Read the resource plumbbridge://guide "
+                "(or call plumbbridge_get_reference with topic \"guide\" if resources are unavailable) for what each tool "
+                "does and how results and errors look; plumbbridge://spec is the description itself. Tools whose "
+                "readOnlyHint is false change data: call one only when the user asked for that change.")
+GUIDE = """# Using the tools of {title}
+
+These tools were made by PlumbBridge from the API's OpenAPI description. Each tool is one operation;
+calling it sends one HTTP request to {base} and returns the response.
+
+## Tools
+
+{tools}
+
+Signatures list the arguments; `?` marks an optional one. `body` is the JSON request body.
+
+## Arguments
+
+Pass arguments as one JSON object that matches the tool's inputSchema. Path and query parameters
+are top-level arguments; a JSON request body goes in `body`. Unknown arguments, a wrong type or a
+value outside an enum are refused before any request is sent.
+
+## Results
+
+A result starts with `HTTP <status> <reason>`, then the Content-Type, Location and Retry-After
+headers when present, then the response body as text (cut at 1 MB). A non-text body is summarised
+as `[<n> bytes of <type>]`.
+
+## Errors
+
+- `Rejected before any request was sent: ...`: the arguments do not fit the schema. Fix the named
+  argument and call again; nothing reached the API.
+- `HTTP 4xx` or `HTTP 5xx` with isError: the API answered with an error. Read the body.
+- `... failed: ...`: the API could not be reached or did not answer within the timeout.
+- Redirects are reported, never followed.
+
+## Safety
+
+Tools with readOnlyHint false (POST, PUT, PATCH, DELETE) change data on a real system. Call one only
+when the user asked for that exact change. Credentials are added by PlumbBridge and never shown.
+"""
+PROMPTS = {
+    "explore_api": ("Summarise what this API lets you do with the bridged tools.", [],
+                    "Read the resource plumbbridge://guide (or call plumbbridge_get_reference with topic \"guide\"). "
+                    "Then summarise, grouped by resource, what each tool of this API does, which ones only read and "
+                    "which ones change data, and which arguments each needs. Do not call any tool yet."),
+    "plan_call": ("Plan the tool calls that reach a goal, before making any.", [("goal", "What the user wants done")],
+                  "Goal: {goal}\n\nUsing the tools of this API (see plumbbridge://guide), plan the calls that reach "
+                  "this goal: which tool, with which arguments, in which order, and what you need to know first. Use "
+                  "read-only tools to look things up. List any call that changes data separately and ask the user "
+                  "before making it."),
+    "explain_error": ("Explain a PlumbBridge tool error and how to fix the call.", [("error", "The tool result text")],
+                      "A call to a tool bridged by PlumbBridge returned:\n\n{error}\n\nUsing the Errors section of "
+                      "plumbbridge://guide, explain in plain words what went wrong (the arguments, the API, or the "
+                      "network) and how to change the call so it succeeds. Do not retry a call that changes data "
+                      "without the user's go-ahead."),
+}
+
+
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
     # A redirect could carry injected credentials to another host, so it is reported, not followed.
     def redirect_request(self, *args: Any, **kwargs: Any) -> None:
@@ -116,13 +178,67 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
 
 class Bridge:
     def __init__(self, operations: List[Operation], base_url: str,
-                 headers: Optional[Dict[str, str]] = None, timeout: float = 30.0) -> None:
+                 headers: Optional[Dict[str, str]] = None, timeout: float = 30.0,
+                 spec: Optional[Dict[str, Any]] = None) -> None:
         self.operations = {op.name: op for op in operations}
         self.base_url = base_url.rstrip("/")
         self.headers = headers or {}
         self.timeout = timeout
+        self.spec = spec  # the bridged description, served as plumbbridge://spec
         self.initialized = False
         self._opener = urllib.request.build_opener(_NoRedirect)
+
+    def _resources(self) -> List[Dict[str, str]]:
+        found = [{"uri": "plumbbridge://guide", "name": "guide", "mimeType": "text/markdown",
+                  "description": "How the bridged tools work: each tool, its arguments, results and errors"},
+                 {"uri": "plumbbridge://examples/warehouse", "name": "example-warehouse", "mimeType": "application/json",
+                  "description": "PlumbBridge's bundled example OpenAPI description (a warehouse API)"}]
+        if self.spec is not None:
+            found.insert(1, {"uri": "plumbbridge://spec", "name": "spec", "mimeType": "application/json",
+                             "description": "The OpenAPI description these tools were made from"})
+        return found
+
+    def reference(self, uri: str) -> Optional[str]:
+        """The text of a plumbbridge:// resource, or None. Also behind the reference tool."""
+        if uri == "plumbbridge://guide":
+            info = (self.spec or {}).get("info")
+            title = str(info.get("title") or "") if isinstance(info, dict) else ""
+            tools = "\n".join(f"- `{op.signature()}`: {op.method.upper()} {op.path}"
+                              f"{'' if op.method in ('get', 'head') else ' (changes data)'}. {op.title}".rstrip(". ") + "."
+                              for op in self.operations.values()) or "- none exposed"
+            return GUIDE.format(title=title or "this API", base=self.base_url, tools=tools)
+        if uri == "plumbbridge://spec" and self.spec is not None:
+            return json.dumps(self.spec, indent=2)
+        if uri == "plumbbridge://examples/warehouse":
+            return Path(__file__).with_name("warehouse.json").read_text(encoding="utf-8")
+        return None
+
+    def _tools(self) -> List[Dict[str, Any]]:
+        tools = [op.tool() for op in self.operations.values()]
+        if REFERENCE_TOOL not in self.operations:  # an API operation of that name wins
+            tools.append({"name": REFERENCE_TOOL, "title": "PlumbBridge reference",
+                          "description": "Read PlumbBridge reference text: the guide to these tools, the OpenAPI "
+                                         "description they come from, or the bundled example. Same content as the "
+                                         "plumbbridge:// resources, for clients that only support tools. Sends no request.",
+                          "inputSchema": {"type": "object", "properties": {"topic": {"type": "string", "enum": [
+                              "guide", "spec", "example"]}}, "required": ["topic"], "additionalProperties": False},
+                          "annotations": {"title": "PlumbBridge reference", "readOnlyHint": True,
+                                          "destructiveHint": False, "idempotentHint": True, "openWorldHint": False}})
+        return tools
+
+    def _prompt(self, ident: Any, params: Dict[str, Any]) -> Dict[str, Any]:
+        name, arguments = params.get("name"), params.get("arguments") or {}
+        if not isinstance(name, str) or name not in PROMPTS:
+            return _error(ident, -32602, f"Unknown prompt: {name!r}")
+        description, wanted, text = PROMPTS[name]
+        if not isinstance(arguments, dict):
+            return _error(ident, -32602, "arguments must be an object")
+        missing = [a for a, _ in wanted if not isinstance(arguments.get(a), str) or not arguments[a].strip()]
+        if missing:
+            return _error(ident, -32602, f"Missing required argument: {missing[0]}")
+        text = text.format(**{a: arguments[a] for a, _ in wanted})
+        return _ok(ident, {"description": description,
+                           "messages": [{"role": "user", "content": {"type": "text", "text": text}}]})
 
     def call(self, op: Operation, arguments: Dict[str, Any]) -> Dict[str, Any]:
         """Validate arguments, perform the HTTP request, return an MCP tool result."""
@@ -205,18 +321,47 @@ class Bridge:
             wanted = params.get("protocolVersion")
             version = wanted if wanted in PROTOCOL_VERSIONS else PROTOCOL_VERSIONS[0]
             self.initialized = True
-            return _ok(ident, {"protocolVersion": version, "capabilities": {"tools": {}},
-                               "serverInfo": {"name": "plumbbridge", "version": __version__}})
+            return _ok(ident, {"protocolVersion": version,
+                               "capabilities": {"tools": {}, "resources": {}, "prompts": {}},
+                               "serverInfo": {"name": "plumbbridge", "version": __version__},
+                               "instructions": INSTRUCTIONS.format(base=self.base_url)})
         if method == "ping":
             return _ok(ident, {})
         if not self.initialized:
             return _error(ident, -32002, "Server not initialized: send initialize first")
         if method == "tools/list":
-            return _ok(ident, {"tools": [op.tool() for op in self.operations.values()]})
+            return _ok(ident, {"tools": self._tools()})
+        if method == "resources/list":
+            return _ok(ident, {"resources": self._resources()})
+        if method == "resources/templates/list":
+            return _ok(ident, {"resourceTemplates": []})
+        if method == "resources/read":
+            uri = params.get("uri")
+            text = self.reference(uri) if isinstance(uri, str) else None
+            if text is None:
+                return _error(ident, -32002, f"Resource not found: {uri!r}")
+            kind = next(r["mimeType"] for r in self._resources() if r["uri"] == uri)
+            return _ok(ident, {"contents": [{"uri": uri, "mimeType": kind, "text": text}]})
+        if method == "prompts/list":
+            return _ok(ident, {"prompts": [{"name": n, "description": d,
+                                            "arguments": [{"name": a, "description": t, "required": True} for a, t in w]}
+                                           for n, (d, w, _) in PROMPTS.items()]})
+        if method == "prompts/get":
+            return self._prompt(ident, params)
         if method == "tools/call":
             name = params.get("name")
             op = self.operations.get(name) if isinstance(name, str) else None
             arguments = params.get("arguments") or {}
+            if op is None and name == REFERENCE_TOOL:
+                if not isinstance(arguments, dict):
+                    return _error(ident, -32602, "arguments must be an object")
+                problem = check(arguments, self._tools()[-1]["inputSchema"])
+                if problem:
+                    return _ok(ident, _result(f"Rejected: {problem}", True))
+                uri = {"guide": "plumbbridge://guide", "spec": "plumbbridge://spec",
+                       "example": "plumbbridge://examples/warehouse"}[arguments["topic"]]
+                text = self.reference(uri)
+                return _ok(ident, _result(text if text is not None else "No description was given to this server", text is None))
             if op is None:
                 return _error(ident, -32602, f"Unknown tool: {params.get('name')!r}")
             if not isinstance(arguments, dict):

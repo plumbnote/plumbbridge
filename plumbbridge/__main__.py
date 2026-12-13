@@ -17,10 +17,13 @@ from urllib.parse import urlsplit
 
 from . import __version__
 from .openapi import Operation, SpecError, build, load, select
+from . import updater
+from .guide import TOPICS, print_all, walk
+from .guide import topics as guide_topics
+from .report import FORMATS, MANY_TOOLS, collect, render
 from .server import Bridge
 
 
-MANY_TOOLS = 40  # above this, agents choose tools less accurately and the definitions cost many tokens
 _TOKEN = re.compile(r"^[!#$%&'*+.^_`|~0-9A-Za-z-]+$")  # RFC 9110 header field name
 
 
@@ -80,17 +83,11 @@ def _headers(pairs: List[str], read: bool = True) -> Dict[str, str]:
     return headers
 
 
-def _signature(op: Operation) -> str:
-    """lookup_stock(sku, warehouse?): the arguments an agent passes, optional ones marked with ?"""
-    required = op.input_schema.get("required", [])
-    return f"{op.name}({', '.join(n if n in required else n + '?' for n in op.input_schema.get('properties', {}))})"
-
-
 def _report(exposed: List[Operation], operations: List[Operation], skipped: List[str]) -> None:
     for op in operations:
         state = "exposed    " if op in exposed else "not exposed"
         hint = "" if op in exposed else f"  (add --tool {op.name})"
-        print(f"{state}  {op.method.upper()} {op.path} -> {_signature(op)}{hint}", file=sys.stderr)
+        print(f"{state}  {op.method.upper()} {op.path} -> {op.signature()}{hint}", file=sys.stderr)
         for note in op.notes:
             print(f"               note: {note}", file=sys.stderr)
     for line in skipped:
@@ -117,9 +114,12 @@ EXAMPLES = {
   plumbbridge config openapi.json --base-url https://api.example.com --client claude-desktop
                                                        add it to Claude Desktop (or cursor, gemini, ...)
   plumbbridge skill install                            teach Claude Code how to use PlumbBridge
+  plumbbridge check openapi.json --format junit --out plumbbridge.xml
+                                                       a report for CI (markdown, json, junit or html)
+  plumbbridge guide                                    step-by-step walkthroughs
   plumbbridge serve openapi.json --base-url https://api.example.com --header-env Authorization=API_AUTH
 
-exit codes: 0 success (serve: the client closed its input); 1 tools: some operations were skipped;
+exit codes: 0 success (serve: the client closed its input); 1 tools, check: some operations were skipped;
 2 bad option or unreadable/invalid description; 3 I/O or unexpected error; 130 interrupted (Ctrl-C).""",
     "tools": """examples:
   plumbbridge tools openapi.json
@@ -145,6 +145,24 @@ with the Python that ran this command, so install plumbbridge into it first.
 are kept, a .bak copy is made first); add --print to see the JSON without writing. --client
 claude-code, codex or opencode prints the command to run; vscode prints a .vscode/mcp.json snippet.
 Secret values are never read or written: fill in the "env" placeholders yourself.""",
+    "check": """examples:
+  plumbbridge check openapi.json
+  plumbbridge check openapi.json --tool lookup_stock --format html --out report.html
+  plumbbridge check openapi.json --format junit --out plumbbridge.xml
+
+The report says which operations became tools, which are exposed, and which were skipped and why.
+Exit 1 when an operation was skipped, 2 when the description cannot be read.""",
+    "guide": """examples:
+  plumbbridge guide              list the walkthroughs
+  plumbbridge guide start        first run (one step at a time in a terminal)
+  plumbbridge guide bridge --all print every step at once
+
+In a terminal: Enter next step, b back, ? keys, q quit.""",
+    "update-check": """examples:
+  plumbbridge update-check       ask GitHub now whether a newer release exists
+  plumbbridge update-check --off never check automatically (or set PLUMBBRIDGE_NO_UPDATE_CHECK=1)
+
+Automatic checks run at most once a day in the background and only ever print to stderr.""",
     "skill": """examples:
   plumbbridge skill install      copy the Claude Skill to ~/.claude/skills/plumbbridge/SKILL.md
   plumbbridge skill path         print where the packaged SKILL.md is (zip its folder for Claude.ai)""",
@@ -163,6 +181,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     commands.add_parser("demo", help=demo, description=demo).add_argument(
         "--debug", action="store_true", default=argparse.SUPPRESS, help=argparse.SUPPRESS)
     for name, text in (("tools", "print the tool definitions as JSON, without calling anything"),
+                       ("check", "report what a description yields as tools (markdown, json, junit or html)"),
                        ("serve", "serve the tools to an agent over MCP (stdio)"),
                        ("config", "print an MCP client config entry that runs serve with these options")):
         sub = commands.add_parser(name, help=text, description=text, epilog=EXAMPLES[name],
@@ -172,7 +191,10 @@ def main(argv: Optional[List[str]] = None) -> int:
         sub.add_argument("spec", help="OpenAPI 3 description (JSON file)")
         sub.add_argument("--tool", action="append", default=[], metavar="NAME",
                          help="expose exactly this operation (repeatable). Default: every GET and HEAD operation")
-        if name == "tools":
+        if name == "check":
+            sub.add_argument("--format", choices=FORMATS, default="markdown", help="report format (default markdown)")
+            sub.add_argument("--out", metavar="FILE", help="write the report to FILE instead of stdout")
+        if name in ("tools", "check"):
             continue
         sub.add_argument("--base-url", help="API root to call. Default: the first server in the description. "
                                              "Required with --header-env")
@@ -192,7 +214,22 @@ def main(argv: Optional[List[str]] = None) -> int:
     skill.add_argument("--debug", action="store_true", default=argparse.SUPPRESS, help=argparse.SUPPRESS)
     skill.add_argument("action", choices=("install", "path"),
                        help="install: copy it to ~/.claude/skills/plumbbridge/; path: print the packaged file")
+    text = "step-by-step walkthroughs: first run, bridging your API, connecting an agent"
+    guide = commands.add_parser("guide", help=text, description=text, epilog=EXAMPLES["guide"],
+                                formatter_class=argparse.RawDescriptionHelpFormatter)
+    guide.add_argument("topic", nargs="?", choices=sorted(TOPICS), help="the walkthrough to run")
+    guide.add_argument("--all", action="store_true", help="print every step at once instead of one at a time")
+    text = "check GitHub for a newer PlumbBridge release, or turn the automatic check on or off"
+    update = commands.add_parser("update-check", help=text, description=text, epilog=EXAMPLES["update-check"],
+                                 formatter_class=argparse.RawDescriptionHelpFormatter)
+    switch = update.add_mutually_exclusive_group()
+    switch.add_argument("--off", action="store_false", dest="on", default=None, help="turn the automatic check off")
+    switch.add_argument("--on", action="store_true", dest="on", help="turn the automatic check back on")
+    for sub in (guide, update):
+        sub.add_argument("--debug", action="store_true", default=argparse.SUPPRESS, help=argparse.SUPPRESS)
     args = parser.parse_args(argv)  # a bad command line exits 2 here
+    if args.command != "update-check":
+        _update_notice()
     try:
         return _run(args)
     except SpecError as exc:  # the user's input: one line, never a traceback
@@ -216,7 +253,50 @@ def main(argv: Optional[List[str]] = None) -> int:
         return 3
 
 
+def _update_notice() -> None:
+    """The cached result on stderr (never stdout: serve's stdout is the MCP stream), and a background refresh."""
+    if updater.disabled_reason():
+        return
+    line = updater.notice()
+    if line:
+        print(line, file=sys.stderr)
+    updater.background()
+
+
+def _update_check(on: Optional[bool]) -> int:
+    if on is not None:
+        if not updater.set_enabled(on):
+            raise OSError(f"could not write {updater.state_dir() / 'settings.json'}")
+        print(f"Automatic update check turned {'on' if on else 'off'}.")
+        if on and updater.disabled_reason():
+            print(f"It still will not run: {updater.disabled_reason()}.")
+        return 0
+    try:
+        result = updater.check_now()
+    except updater.UpdaterError as exc:
+        print(f"plumbbridge: error: {exc}", file=sys.stderr)
+        return 3
+    if result["update_available"]:
+        print(f"PlumbBridge {result['latest']} is available (you have {__version__}): {result['url']}")
+        print("Update with: pipx upgrade plumbbridge  (or: python -m pip install -U plumbbridge)")
+    elif result["latest"] is None:
+        print(f"No PlumbBridge release is published yet (you have {__version__}).")
+    else:
+        print(f"PlumbBridge {__version__} is up to date (latest release {result['latest']}).")
+    return 0
+
+
 def _run(args: argparse.Namespace) -> int:
+    if args.command == "guide":
+        if not args.topic:
+            print(guide_topics())
+        elif args.all or not (sys.stdin.isatty() and sys.stdout.isatty()):
+            print_all(args.topic)
+        else:
+            walk(args.topic)
+        return 0
+    if args.command == "update-check":
+        return _update_check(args.on)
     if args.command == "demo":
         from .demo import main as demo
         return demo()
@@ -225,6 +305,15 @@ def _run(args: argparse.Namespace) -> int:
     spec = load(args.spec)
     operations, skipped = build(spec)
     exposed = select(operations, args.tool)
+    if args.command == "check":
+        text = render(collect(args.spec, spec, operations, exposed, skipped), args.format)
+        if args.out:
+            Path(args.out).parent.mkdir(parents=True, exist_ok=True)
+            Path(args.out).write_text(text, encoding="utf-8")
+            print(f"plumbbridge: {args.format} report written to {args.out}", file=sys.stderr)
+        else:
+            sys.stdout.write(text)
+        return 1 if skipped else 0
     _report(exposed, operations, skipped)
     if args.command == "tools":
         print(json.dumps([op.tool() for op in exposed], indent=2))
@@ -248,7 +337,7 @@ def _run(args: argparse.Namespace) -> int:
             print(json.dumps({"mcpServers": {name: entry}}, indent=2))
             return 0
         return _setup_client(args.client, name, entry, args.print_only)
-    bridge = Bridge(exposed, base_url, _headers(args.header_env), args.timeout)
+    bridge = Bridge(exposed, base_url, _headers(args.header_env), args.timeout, spec)
     print(f"plumbbridge {__version__}: serving {len(exposed)} tool{'' if len(exposed) == 1 else 's'} for {bridge.base_url} on stdio",
           file=sys.stderr)
     bridge.serve(sys.stdin.buffer, sys.stdout.buffer)
