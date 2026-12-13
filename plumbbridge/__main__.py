@@ -158,6 +158,7 @@ EXAMPLES = {
   plumbbridge check openapi.json --format junit --out plumbbridge.xml
                                                        a report for CI (text, markdown, json, junit or html)
   plumbbridge guide                                    step-by-step walkthroughs
+  plumbbridge tui                                      full-screen app: browse and try tools, run the server
   plumbbridge serve openapi.json --base-url https://api.example.com --header-env Authorization=API_AUTH
 
 exit codes: 0 success (serve: the client closed its input); 1 tools, check: some operations were skipped;
@@ -204,6 +205,13 @@ In a terminal: Enter next step, b back, ? keys, q quit.""",
   plumbbridge update-check --off never check automatically (or set PLUMBBRIDGE_NO_UPDATE_CHECK=1)
 
 Automatic checks run at most once a day in the background and only ever print to stderr.""",
+    "tui": """examples:
+  plumbbridge tui                                      the bundled warehouse sample, simulated API on 127.0.0.1
+  plumbbridge tui openapi.json --base-url https://api.example.com
+  plumbbridge tui https://api.example.com/openapi.json
+
+Needs Textual: pip install "plumbbridge[tui]" (pipx install "plumbbridge[tui]" --force).
+In the app: ? guide, d light/dark, e expose or hold back a tool, ctrl+r dry run, ctrl+s send, q quit.""",
     "skill": """examples:
   plumbbridge skill install      copy the Claude Skill to ~/.claude/skills/plumbbridge/SKILL.md
   plumbbridge skill path         print where the packaged SKILL.md is (zip its folder for Claude.ai)""",
@@ -308,7 +316,16 @@ def main(argv: Optional[List[str]] = None) -> int:
     switch = update.add_mutually_exclusive_group()
     switch.add_argument("--off", action="store_false", dest="on", default=None, help="turn the automatic check off")
     switch.add_argument("--on", action="store_true", dest="on", help="turn the automatic check back on")
-    for sub in (guide, update):
+    text = "full-screen terminal app: browse and try the tools, run the server, connect an agent (plumbbridge[tui])"
+    tui = commands.add_parser("tui", help=text, description=text, epilog=EXAMPLES["tui"],
+                              formatter_class=argparse.RawDescriptionHelpFormatter)
+    tui.add_argument("spec", nargs="?", help="OpenAPI 3 JSON file or https:// URL. Default: the bundled warehouse sample")
+    tui.add_argument("--base-url", help="API root to call. Default: the first server in the description")
+    tui.add_argument("--tool", action="append", default=[], metavar="NAME",
+                     help="expose exactly this operation (repeatable). Default: every GET and HEAD operation")
+    tui.add_argument("--header-env", action="append", default=[], metavar="HEADER=ENV_VARIABLE",
+                     help="send HEADER with the value of ENV_VARIABLE (needs --base-url)")
+    for sub in (guide, update, tui):
         sub.add_argument("--debug", action="store_true", default=argparse.SUPPRESS, help=argparse.SUPPRESS)
     args = parser.parse_args(argv)  # a bad command line exits 2 here
     if args.command != "update-check":
@@ -389,6 +406,17 @@ def _run(args: argparse.Namespace) -> int:
         return demo()
     if args.command == "skill":
         return _skill(args.action)
+    if args.command == "tui":
+        try:
+            from .tui import run
+        except ImportError as exc:
+            if (exc.name or "").partition(".")[0] not in ("textual", "rich"):
+                raise
+            print(style.err().error("the terminal app needs Textual, which is not installed.",
+                                    'Install it with: pip install "plumbbridge[tui]"  '
+                                    '(with pipx: pipx install "plumbbridge[tui]" --force)'), file=sys.stderr)
+            return 3
+        return run(args)
     spec = load(args.spec)
     operations, skipped = build(spec)
     exposed = select(operations, args.tool)
@@ -562,6 +590,11 @@ def _skill(action: str) -> int:
     print("Claude Code loads it in new sessions. For Claude.ai or Claude Desktop, zip the folder of "
           "`plumbbridge skill path` and upload it under Settings > Capabilities > Skills.")
     return 0
+
+
+def tui_main() -> int:
+    """The plumbbridge-tui command: the same as `plumbbridge tui`."""
+    return main(["tui", *sys.argv[1:]])
 
 
 if __name__ == "__main__":

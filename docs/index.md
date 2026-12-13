@@ -16,6 +16,7 @@ plumbbridge demo
 ## Guides
 
 - [Quickstart](QUICKSTART.md): install, run the demo, bridge your first description.
+- [Terminal app](TUI.md): `plumbbridge tui`, browse and try the tools, run the server, copy the config.
 - [Connect your agent](CONNECT_YOUR_AGENT.md): Claude Code (plugin or one command), Claude Desktop,
   Cursor, VS Code, Codex, Gemini CLI, OpenCode.
 - [Bridging a spec](BRIDGING_A_SPEC.md): choosing tools, base URL, credentials, what is skipped and why.

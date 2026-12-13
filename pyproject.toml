@@ -28,12 +28,16 @@ classifiers = [
     "Topic :: Internet :: WWW/HTTP",
 ]
 
+[project.optional-dependencies]
+tui = ["textual>=1.0"]
+
 [project.urls]
 Homepage = "https://github.com/plumbnote/plumbbridge"
 Repository = "https://github.com/plumbnote/plumbbridge"
 
 [project.scripts]
 plumbbridge = "plumbbridge.__main__:main"
+plumbbridge-tui = "plumbbridge.__main__:tui_main"
 
 [tool.setuptools]
 packages = ["plumbbridge"]

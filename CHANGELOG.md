@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- `plumbbridge tui` (also `plumbbridge-tui`): a full-screen terminal app on Textual, installed with the optional extra `plumbbridge[tui]`. Load a description from a file or an https:// URL, browse the tools and their input schemas, expose or hold back each one, dry-run or send a call, start and stop the MCP server with its log, copy the client config snippets, and open the guide with `?` (shown once on the first run). Plumbnote colours, light and dark. Without Textual it prints the install command and exits 3. See `docs/TUI.md`.
 - `plumbbridge check SPEC --format markdown|json|junit|html --out FILE`: what a description yields as tools, as a report. Exit 1 when an operation was skipped.
 - GitHub Action (`action.yml`): installs PlumbBridge from PyPI, runs `check`, writes the job summary, uploads the four reports and posts or updates one pull request comment.
 - MCP: the server now answers `resources/list`, `resources/read` (`plumbbridge://guide`, `plumbbridge://spec`, `plumbbridge://examples/warehouse`), `prompts/list` and `prompts/get` (`explore_api`, `plan_call`, `explain_error`), sends `instructions` in its `initialize` reply, and adds a read-only `plumbbridge_get_reference` tool for clients that only support tools.
