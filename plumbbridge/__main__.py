@@ -4,6 +4,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import sys
 from typing import Dict, List, Optional
 from urllib.parse import urlsplit
@@ -13,12 +14,32 @@ from .openapi import Operation, SpecError, build, load, select
 from .server import Bridge
 
 
+MANY_TOOLS = 40  # above this, agents choose tools less accurately and the definitions cost many tokens
+_TOKEN = re.compile(r"^[!#$%&'*+.^_`|~0-9A-Za-z-]+$")  # RFC 9110 header field name
+
+
 def _base_url(spec: dict, override: Optional[str]) -> str:
-    servers = spec.get("servers") or [{}]
-    url = override or (servers[0].get("url") if isinstance(servers[0], dict) else None) or ""
+    servers = spec.get("servers")
+    first = servers[0] if isinstance(servers, list) and servers and isinstance(servers[0], dict) else {}
+    described = str(first.get("url") or "")
+    variables = first.get("variables")
+    for name, variable in (variables.items() if isinstance(variables, dict) else ()):
+        if isinstance(variable, dict) and "default" in variable:
+            described = described.replace("{%s}" % name, str(variable["default"]))
+    url = override or described
+    if override and described.startswith("/") and urlsplit(override).path in ("", "/"):
+        url = override.rstrip("/") + described  # host-only --base-url plus the description's relative server path
     parts = urlsplit(url)
+    if parts.username is not None or parts.password is not None or parts.query or parts.fragment or "#" in url:
+        # Never echoed: this is where a password or API key would be.
+        raise SpecError("the base URL must not contain user:password@, a ?query or a #fragment: the URL is shown "
+                        "in logs and tool results. Send credentials with --header-env instead")
     if parts.scheme not in ("http", "https") or not parts.netloc or "{" in url:
-        raise SpecError(f"no absolute http(s) server URL to call ({url!r}). Pass --base-url https://api.example.com")
+        shown = "the --base-url value" if override else repr(url) if url else "the description has no servers entry"
+        hint = (f" The description's server is relative ({described}); pass --base-url with the host only "
+                "and that path is added." if described.startswith("/") and not override else "")
+        raise SpecError(f"no absolute http(s) server URL to call ({shown}).{hint} "
+                        "Pass --base-url https://api.example.com")
     return url
 
 
@@ -28,17 +49,24 @@ def _headers(pairs: List[str]) -> Dict[str, str]:
         name, _, variable = pair.partition("=")
         if not name or not variable:
             raise SpecError(f"--header-env expects HEADER=ENV_VARIABLE, got {pair!r}")
-        if not os.environ.get(variable):
+        if variable not in os.environ:
             raise SpecError(f"environment variable {variable} (for header {name}) is not set")
         # Secrets read from files in CI often end with one newline: that one is dropped.
         value = os.environ[variable]
         value = value[:-2] if value.endswith("\r\n") else value[:-1] if value.endswith("\n") else value
         # The messages below must never contain the value itself.
-        if any(c in name for c in "\r\n\0: "):
-            raise SpecError(f"header name for {variable} contains a space, colon or control character")
-        if not value or any(c in value for c in "\r\n\0"):
-            raise SpecError(f"environment variable {variable} (for header {name}) is empty or contains a "
+        if not _TOKEN.match(name):
+            raise SpecError(f"header name for {variable} is not a valid HTTP header name")
+        if not value:
+            raise SpecError(f"environment variable {variable} (for header {name}) is empty")
+        if any(c in value for c in "\r\n\0"):
+            raise SpecError(f"environment variable {variable} (for header {name}) contains a "
                             "line break or NUL character, which cannot be sent in an HTTP header")
+        try:
+            value.encode("latin-1")
+        except UnicodeEncodeError:
+            raise SpecError(f"environment variable {variable} (for header {name}) contains characters "
+                            "that cannot be sent in an HTTP header (only Latin-1)") from None
         headers[name] = value
     return headers
 
@@ -48,12 +76,27 @@ def _report(exposed: List[Operation], operations: List[Operation], skipped: List
         state = "exposed    " if op in exposed else "not exposed"
         hint = "" if op in exposed else f"  (add --tool {op.name})"
         print(f"{state}  {op.method.upper()} {op.path} -> {op.name}{hint}", file=sys.stderr)
+        for note in op.notes:
+            print(f"               note: {note}", file=sys.stderr)
     for line in skipped:
         print(f"skipped      {line}", file=sys.stderr)
+    if len(exposed) > MANY_TOOLS:
+        print(f"warning: {len(exposed)} tools exposed. Agents choose less accurately among many tools; "
+              "consider naming the ones you need with --tool", file=sys.stderr)
+
+
+def _seconds(text: str) -> float:
+    value = float(text)
+    if not value > 0:  # also refuses nan
+        raise argparse.ArgumentTypeError("must be a number of seconds above 0")
+    return value
 
 
 def main(argv: Optional[List[str]] = None) -> int:
-    parser = argparse.ArgumentParser(prog="plumbbridge", description="OpenAPI operations as agent tools.")
+    parser = argparse.ArgumentParser(
+        prog="plumbbridge", description="OpenAPI operations as agent tools.",
+        epilog="exit codes (shared by all Plumb apps): 0 success (also when serve is stopped with Ctrl-C); "
+               "2 could not do it (bad option, unreadable or invalid description, no tools).")
     parser.add_argument("--version", action="version", version=f"plumbbridge {__version__}")
     commands = parser.add_subparsers(dest="command", required=True)
     for name, text in (("tools", "print the tool definitions as JSON, without calling anything"),
@@ -62,10 +105,11 @@ def main(argv: Optional[List[str]] = None) -> int:
         sub.add_argument("spec", help="OpenAPI 3 description (JSON file)")
         sub.add_argument("--tool", action="append", default=[], metavar="NAME",
                          help="expose exactly this operation (repeatable). Default: every GET and HEAD operation")
-    sub.add_argument("--base-url", help="API root to call. Default: the first server in the description")
+    sub.add_argument("--base-url", help="API root to call. Default: the first server in the description. "
+                                         "Required with --header-env")
     sub.add_argument("--header-env", action="append", default=[], metavar="HEADER=ENV_VARIABLE",
                      help="send HEADER with the value of ENV_VARIABLE on every request (repeatable)")
-    sub.add_argument("--timeout", type=float, default=30.0, help="seconds to wait for the API (default 30)")
+    sub.add_argument("--timeout", type=_seconds, default=30.0, help="seconds to wait for the API (default 30)")
     args = parser.parse_args(argv)
 
     try:
@@ -76,13 +120,25 @@ def main(argv: Optional[List[str]] = None) -> int:
         if args.command == "tools":
             print(json.dumps([op.tool() for op in exposed], indent=2))
             return 0
+        if args.header_env and not args.base_url:
+            # Decision: credentials never go to a host named only by the description, which may not be yours.
+            raise SpecError("--header-env needs --base-url: credentials are only sent to a host you name "
+                            "yourself, never to the description's servers entry")
+        if not exposed:
+            raise SpecError("no operations are exposed, so the agent would get no tools. Name one with --tool NAME")
         bridge = Bridge(exposed, _base_url(spec, args.base_url), _headers(args.header_env), args.timeout)
     except SpecError as exc:
         print(f"plumbbridge: error: {exc}", file=sys.stderr)
         return 2
-    print(f"plumbbridge {__version__}: serving {len(exposed)} tool(s) for {bridge.base_url} on stdio",
+    print(f"plumbbridge {__version__}: serving {len(exposed)} tool{'' if len(exposed) == 1 else 's'} for {bridge.base_url} on stdio",
           file=sys.stderr)
-    bridge.serve(sys.stdin.buffer, sys.stdout.buffer)
+    try:
+        bridge.serve(sys.stdin.buffer, sys.stdout.buffer)
+    except BrokenPipeError:
+        # the client went away; stdout is pointed at devnull so the exit flush does not fail again
+        os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
+    except KeyboardInterrupt:
+        pass  # Ctrl-C: nothing left to answer
     return 0
 
 

@@ -1,0 +1,66 @@
+name: Release
+
+# Builds the wheel and sdist for a v* tag and attaches them to a GitHub release.
+# There is deliberately no PyPI publishing step.
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-verify:
+    name: Build wheel/sdist & install smoke test
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      - name: Run full test suite
+        run: python -m unittest discover -s tests -v
+      - name: Tag must match the package version
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: test "v$(python -c 'import plumbbridge; print(plumbbridge.__version__)')" = "${GITHUB_REF_NAME}"
+      - name: Build sdist and wheel
+        run: |
+          python -m pip install build twine
+          python -m build
+          twine check --strict dist/*
+          (cd dist && sha256sum * > SHA256SUMS.txt)
+      - name: Isolated wheel install smoke test
+        run: |
+          python -m venv /tmp/plumbbridge-smoke
+          /tmp/plumbbridge-smoke/bin/pip install --no-deps dist/*.whl
+          /tmp/plumbbridge-smoke/bin/plumbbridge --version
+          /tmp/plumbbridge-smoke/bin/plumbbridge tools demo/fixture.json
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: plumbbridge-dist
+          path: dist/*
+
+  github-release:
+    name: Publish GitHub Release
+    needs: build-and-verify
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: plumbbridge-dist
+          path: dist
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release create "${GITHUB_REF_NAME}" dist/*             --repo "${{ github.repository }}"             --title "PlumbBridge ${GITHUB_REF_NAME}"             --generate-notes
