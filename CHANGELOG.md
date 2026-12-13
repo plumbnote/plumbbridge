@@ -2,7 +2,7 @@
 
 ## [Unreleased]
 
-Upgrade notes: no exit code changes. The README now lists the exit-code table shared by all Plumb apps (`2` for every error; `0` when `serve` is stopped with Ctrl-C or by closing its input).
+Upgrade notes: exit codes follow the suite table. `tools` now exits `1` when some operations were skipped (before: `0`); Ctrl-C exits `130` (before: `0`); a closed output or an unexpected internal error exits `3` with one line on stderr (traceback only with `--debug` or `PLUMB_DEBUG=1`). Bad input stays `2`, and `serve` still exits `0` when the client closes its input.
 
 Fixes from the strict review (review2):
 

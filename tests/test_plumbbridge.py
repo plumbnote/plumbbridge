@@ -679,13 +679,15 @@ class BaseUrlTests(unittest.TestCase):
 
 class CliTests(unittest.TestCase):
     def run_main(self, *argv):
-        out, err = io.StringIO(), io.StringIO()
+        # stdout has a .buffer, as serve writes bytes to it
+        out, err = io.TextIOWrapper(io.BytesIO(), encoding="utf-8", newline=""), io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
             try:
                 code = main(list(argv))
             except SystemExit as exc:
                 code = exc.code
-        return code, out.getvalue(), err.getvalue()
+        out.flush()
+        return code, out.buffer.getvalue().decode("utf-8"), err.getvalue()
 
     def test_tools_prints_pure_json_on_stdout_and_a_report_on_stderr(self):
         code, out, err = self.run_main("tools", FIXTURE)
@@ -744,6 +746,40 @@ class CliTests(unittest.TestCase):
         code, _, err = self.run_main("tools", str(path))
         self.assertEqual(code, 0)
         self.assertIn("warning: 41 tools exposed", err)
+
+    def test_exit_codes_follow_the_suite_table(self):
+        from unittest import mock
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        partial = Path(folder.name) / "partial.json"
+        partial.write_text(json.dumps(spec_with({"/ok": {"get": {}}, "/bad/{id}": {"get": {}}})), encoding="utf-8")
+        # 1: tools ran, but the description has operations that could not become tools
+        code, out, err = self.run_main("tools", str(partial))
+        self.assertEqual((code, [t["name"] for t in json.loads(out)]), (1, ["get_ok"]))
+        self.assertIn("plumbbridge: 1 operation skipped", err)
+        # 2: bad command line (argparse) and bad input
+        self.assertEqual(self.run_main("tools")[0], 2)
+        self.assertEqual(self.run_main("serve", FIXTURE, "--nope")[0], 2)
+        self.assertEqual(self.run_main("tools", "nope.json")[0], 2)
+        serve = ("serve", FIXTURE, "--base-url", "http://127.0.0.1:1")
+        for raised, wanted in ((KeyboardInterrupt(), 130), (BrokenPipeError(), 3), (OSError("disk"), 3),
+                               (RuntimeError("Bearer SECRET"), 3)):
+            with mock.patch.object(Bridge, "serve", side_effect=raised), \
+                    mock.patch.object(os, "dup2"), mock.patch.dict(os.environ, {"PLUMB_DEBUG": ""}):
+                code, _, err = self.run_main(*serve)
+            self.assertEqual(code, wanted, raised)
+            self.assertNotIn("Traceback", err)
+            self.assertNotIn("SECRET", err)  # only the type is shown without --debug
+        self.assertIn("unexpected RuntimeError (run with --debug", err)
+        for debug_argv, env in ((("--debug",) + serve, {}), (serve, {"PLUMB_DEBUG": "1"})):
+            with mock.patch.object(Bridge, "serve", side_effect=RuntimeError("boom")), \
+                    mock.patch.dict(os.environ, env):
+                code, _, err = self.run_main(*debug_argv)
+            self.assertEqual(code, 3)
+            self.assertIn("Traceback", err)
+        # 0: serve stops normally when the client closes its input
+        with mock.patch.object(Bridge, "serve", return_value=None):
+            self.assertEqual(self.run_main(*serve)[0], 0)
 
     def test_version(self):
         code, out, _ = self.run_main("--version")
