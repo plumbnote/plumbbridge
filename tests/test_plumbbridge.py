@@ -104,6 +104,19 @@ class OpenApiTests(unittest.TestCase):
                 load(str(path))
 
 
+class ParameterExampleTests(unittest.TestCase):
+    def test_a_parameter_example_reaches_the_argument_schema(self):
+        spec = spec_with({"/items/{id}": {"get": {"operationId": "get_item", "parameters": [
+            {"name": "id", "in": "path", "required": True, "schema": {"type": "string"}, "example": "I-7"},
+            {"name": "q", "in": "query", "schema": {"type": "string"},
+             "examples": {"first": {"value": "red"}, "second": {"value": "blue"}}},
+            {"name": "n", "in": "query", "schema": {"type": "integer", "example": 3}, "example": 9}]}}})
+        (op,), _ = build(spec)
+        properties = op.input_schema["properties"]
+        self.assertEqual((properties["id"]["example"], properties["q"]["example"], properties["n"]["example"]),
+                         ("I-7", "red", 3))  # the schema's own example wins
+
+
 class CheckTests(unittest.TestCase):
     def test_check(self):
         schema = {"type": "object", "required": ["n"], "additionalProperties": False,

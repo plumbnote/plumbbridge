@@ -177,7 +177,7 @@ ChatGPT and Grok only connect to MCP servers on the internet, which PlumbBridge 
 
 ## Next steps
 
-From a checkout, no install is needed: `python -m plumbbridge ...`.
+From a checkout, no install is needed: run `python -m plumbbridge ...` in the checkout's root folder (the one that holds `pyproject.toml`). Anywhere else, install it first (above, or `pip install -e ".[tui]"` in the checkout) and use the `plumbbridge` command.
 
 **1. Inspect.** Print the tool definitions without calling anything. A report on stderr lists what is exposed (with each tool's arguments, optional ones marked `?`), what is held back, and what was skipped and why.
 
