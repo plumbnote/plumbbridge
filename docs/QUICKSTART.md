@@ -6,9 +6,8 @@ title: Quickstart
 
 From nothing to an agent calling your API, step by step. About five minutes.
 
-> `check`, `guide`, `update-check`, the MCP resources and prompts, and the plugin are new since
-> 0.1.0. Until the next release, install from `main` (step 1, last command) or run from a checkout
-> with `python -m plumbbridge`.
+> `check`, `guide`, `update-check`, `tui`, the MCP resources and prompts, and the plugin are in
+> PlumbBridge 0.2.0 and later. Check yours with `plumbbridge --version`.
 
 ## 1. Install
 

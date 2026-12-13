@@ -1,14 +1,15 @@
 # Changelog
 
-## [Unreleased]
+## [0.2.0] - 2026-12-13
 
 - `plumbbridge tui` (also `plumbbridge-tui`): a full-screen terminal app on Textual, installed with the optional extra `plumbbridge[tui]`. Load a description from a file or an https:// URL, browse the tools and their input schemas, expose or hold back each one, dry-run or send a call, start and stop the MCP server with its log, copy the client config snippets, and open the guide with `?` (shown once on the first run). Plumbnote colours, light and dark. Without Textual it prints the install command and exits 3. See `docs/TUI.md`.
 - `plumbbridge check SPEC --format markdown|json|junit|html --out FILE`: what a description yields as tools, as a report. Exit 1 when an operation was skipped.
-- GitHub Action (`action.yml`): installs PlumbBridge from PyPI, runs `check`, writes the job summary, uploads the four reports and posts or updates one pull request comment.
+- GitHub Action (`action.yml`): installs PlumbBridge 0.2.0 or later from PyPI (`package` defaults to `plumbbridge>=0.2.0`), runs `check`, writes the job summary, uploads the four reports and posts or updates one pull request comment.
 - MCP: the server now answers `resources/list`, `resources/read` (`plumbbridge://guide`, `plumbbridge://spec`, `plumbbridge://examples/warehouse`), `prompts/list` and `prompts/get` (`explore_api`, `plan_call`, `explain_error`), sends `instructions` in its `initialize` reply, and adds a read-only `plumbbridge_get_reference` tool for clients that only support tools.
 - `plumbbridge guide [start|bridge|connect]`: step-by-step walkthroughs (one step at a time in a terminal, with `?` for the keys).
 - Update check: at most daily, in the background, against GitHub releases; stderr only. Off with `PLUMBBRIDGE_NO_UPDATE_CHECK=1`, `CI`, or `plumbbridge update-check --off`.
 - Terminal look in the Plumbnote family style: consistent colours, symbols (✓ ✗ ○, with ASCII fallbacks), aligned tables, headings and one-line errors with a hint, styled `--help` and `guide`, and `check --format text` (the default on a terminal). Plain when `NO_COLOR` is set, when output is not a terminal, or when `TERM=dumb`; `FORCE_COLOR=1` forces colour and `PLUMBNOTE_THEME=light|dark` picks the palette. `serve` stdout stays JSON-RPC only. The docs site uses the Plumbnote theme (Inter, JetBrains Mono, PlumbBridge teal, dark mode). See `docs/LOOK_AND_FEEL.md`.
+- Windows installer: installs `plumbbridge[tui]` and adds a per-user Start Menu shortcut, `PlumbBridge`, to the terminal app (`PLUMBBRIDGE_NO_SHORTCUT=1` skips it). Both installers now default to the `v0.2.0` tag.
 - Claude Code plugin (`plugins/plumbbridge`, marketplace in `.claude-plugin/marketplace.json`), MCP Registry entry (`server.json`, published after the PyPI upload), docs site (`docs/`, GitHub Pages), `examples/`, `benchmarks/bench.py`, and SUPPORT, ROADMAP, CODE_OF_CONDUCT, CODEOWNERS and a pull request template.
 
 ## [0.1.0] - Unreleased
@@ -35,4 +36,5 @@ Exit codes follow the Plumbnote suite table: `0` success, `1` some operations sk
 
 Releases: a release workflow builds the wheel and sdist for `v*` tags and attaches them with `SHA256SUMS.txt` to a GitHub release; a publish workflow then uploads them to PyPI with trusted publishing.
 
+[0.2.0]: https://github.com/plumbnote/plumbbridge/releases/tag/v0.2.0
 [0.1.0]: https://github.com/plumbnote/plumbbridge/releases/tag/v0.1.0

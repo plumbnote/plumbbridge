@@ -13,9 +13,9 @@ inputs:
     required: false
     default: ''
   package:
-    description: 'What pip installs: "plumbbridge" (latest on PyPI), a pinned "plumbbridge==X.Y.Z", or a path such as "." for a checkout.'
+    description: 'What pip installs: "plumbbridge>=0.2.0" (the latest on PyPI with check), a pinned "plumbbridge==X.Y.Z" (0.2.0 or later), or a path such as "." for a checkout.'
     required: false
-    default: plumbbridge
+    default: 'plumbbridge>=0.2.0'
   python-version:
     description: Python to set up with actions/setup-python (3.11 or later). Empty to use the Python already on the runner.
     required: false
@@ -72,7 +72,7 @@ runs:
       run: |
         python -m pip install --disable-pip-version-check --quiet "$PB_PACKAGE"
         if ! python -m plumbbridge check --help > /dev/null 2>&1; then
-          echo "::error title=PlumbBridge::The installed PlumbBridge ($(python -m plumbbridge --version)) has no check command. It is in the first release after 0.1.0; until then use package: git+https://github.com/plumbnote/plumbbridge.git"
+          echo "::error title=PlumbBridge::The installed PlumbBridge ($(python -m plumbbridge --version)) has no check command, which needs PlumbBridge 0.2.0 or later. Set package: plumbbridge>=0.2.0"
           exit 2
         fi
         python -m plumbbridge --version

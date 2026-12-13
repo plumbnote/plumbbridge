@@ -4,10 +4,32 @@
 
 PlumbBridge turns the operations in an OpenAPI description into tools an agent can call, served as a local MCP server.
 
-**[Website and docs](https://plumbnote.github.io/plumbbridge/)** · [Quickstart](docs/QUICKSTART.md) · [Connect your agent](docs/CONNECT_YOUR_AGENT.md) · [Claude Code plugin](#claude-code-plugin) · [GitHub Action](docs/GITHUB_ACTION.md) · [Examples](examples/) · [Troubleshooting](docs/TROUBLESHOOTING.md) · [Privacy](docs/PRIVACY.md)
+**[Website and docs](https://plumbnote.github.io/plumbbridge/)** · [Quickstart](docs/QUICKSTART.md) · [Terminal app](docs/TUI.md) · [Connect your agent](docs/CONNECT_YOUR_AGENT.md) · [Claude Code plugin](#claude-code-plugin) · [GitHub Action](docs/GITHUB_ACTION.md) · [Examples](examples/) · [Troubleshooting](docs/TROUBLESHOOTING.md) · [Privacy](docs/PRIVACY.md)
 
 <!-- The MCP Registry reads the next line to confirm this PyPI package belongs to io.github.plumbnote/plumbbridge. -->
 mcp-name: io.github.plumbnote/plumbbridge
+
+## The terminal app
+
+![PlumbBridge terminal app: the Tools tab with the warehouse sample](https://raw.githubusercontent.com/plumbnote/plumbbridge/main/assets/tui.svg)
+
+```sh
+pipx install "plumbbridge[tui]"
+plumbbridge tui                                          # the bundled warehouse sample
+plumbbridge tui openapi.json --base-url https://api.example.com
+plumbbridge tui https://api.example.com/openapi.json
+```
+
+A full-screen app over the same code as the commands. Load a description (a file, or an `https://` URL), then:
+
+| Tab | What it does |
+|---|---|
+| Tools | Every operation: exposed (✓), held back (○) or skipped (✗, with the reason), with its signature, notes and input schema. `e` exposes or holds back the highlighted one, like `--tool`. |
+| Try a call | Edit the arguments, then **Dry run** (`ctrl+r`, checks them and sends nothing) or **Send** (`ctrl+s`, through the server's own call code). Held-back tools cannot be sent. |
+| Server | Starts the real `plumbbridge serve`, sends it `initialize` and `tools/list` as an agent would, and shows its log. **Stop** closes its input, as a client does. |
+| Connect | The `mcpServers` entry, the `plumbbridge config ... --client claude-desktop` command, and the Claude Code, Codex and VS Code snippets. |
+
+`?` opens the guide (it opens by itself on the first run), `d` switches light and dark, `q` quits. `plumbbridge-tui` is the same command; `--base-url`, `--tool` and `--header-env` work as in `serve`. The Windows installer below installs it and adds a **PlumbBridge** Start Menu shortcut. Textual is an optional extra, so PlumbBridge itself stays dependency-free; without it `plumbbridge tui` prints the install command and exits `3`. Details: [docs/TUI.md](docs/TUI.md).
 
 ## Install
 
@@ -20,10 +42,10 @@ curl -fsSL https://raw.githubusercontent.com/plumbnote/plumbbridge/main/install.
 ```
 
 ```sh
-pipx install git+https://github.com/plumbnote/plumbbridge.git@v0.1.0                        # any OS, with pipx
+pipx install "plumbbridge[tui]"                                                             # any OS, from PyPI
 ```
 
-The installers need Python 3.11+ and Git. They use `pipx` or `uv` when available, otherwise a private virtualenv (`~/.local/share/plumbbridge` or `%LOCALAPPDATA%\plumbbridge`), and never touch your system Python. They install the `v0.1.0` release tag; set `PLUMBBRIDGE_REF=main` to install the latest code instead. Both scripts are short: [install.sh](install.sh) · [install.ps1](install.ps1).
+The installers need Python 3.11+ and Git. They use `pipx` or `uv` when available, otherwise a private virtualenv (`~/.local/share/plumbbridge` or `%LOCALAPPDATA%\plumbbridge`), and never touch your system Python. They install the `v0.2.0` release tag; set `PLUMBBRIDGE_REF=main` to install the latest code instead. The Windows installer includes the terminal app (`plumbbridge[tui]`) and adds a per-user Start Menu shortcut to it (`PLUMBBRIDGE_NO_SHORTCUT=1` skips it); `install.sh` installs the commands only. With pipx, leave out `[tui]` for the commands without Textual. Both scripts are short: [install.sh](install.sh) · [install.ps1](install.ps1).
 
 ## First run
 
@@ -99,22 +121,6 @@ Next: plumbbridge tools your-openapi.json
 ```
 
 </details>
-
-## The terminal app
-
-```sh
-pipx install "plumbbridge[tui]"
-plumbbridge tui
-```
-
-A full-screen app over the same code as the commands: load a description (a file or an https:// URL),
-browse the tools and their input schemas, expose or hold back each one, dry-run or send a call,
-start and stop the MCP server and watch its log, and copy the config for your agent. `?` opens the
-guide, `d` switches light and dark. Textual is an optional extra, so PlumbBridge itself stays
-dependency-free; without it `plumbbridge tui` prints the install command. Details:
-[docs/TUI.md](docs/TUI.md).
-
-![PlumbBridge terminal app: the Tools tab with the warehouse sample](https://raw.githubusercontent.com/plumbnote/plumbbridge/main/assets/tui.svg)
 
 ## Use it from Claude, Cursor, VS Code or your terminal agent
 
@@ -216,12 +222,14 @@ It checks the options as `serve` would (exposed tools, base URL, header names) a
 | `--name NAME` | `config` only: the server name in the printed entry. Default: the description's `info.title`, lower-cased with dashes. |
 | `--client NAME` | `config` only: `claude-desktop`, `cursor` or `gemini` writes the entry into that client's config; `claude-code`, `codex`, `opencode` print the command to run; `vscode` prints a `.vscode/mcp.json` snippet. |
 | `--print` | `config --client` only: print what would be written, change nothing. |
+| `--format FORMAT` | `check` only: `text`, `markdown`, `json`, `junit` or `html`. Default: `text` in a terminal, `markdown` when piped or with `--out`. |
+| `--out FILE` | `check` only: write the report to `FILE` instead of stdout. |
 
 Credentials are only sent to a host you name yourself: `--header-env` without `--base-url` is refused, because the description's `servers` entry may point anywhere. Without credentials, the first `servers` entry is used when `--base-url` is not given; check it in the startup line on stderr. One trailing newline in a `--header-env` value is dropped; any other line break, an empty value or a character outside Latin-1 is refused at startup. `serve` refuses to start with no exposed tools. Above 40 exposed tools it prints a warning, since agents choose less accurately among many tools.
 
 When the agent calls a tool, PlumbBridge checks the arguments against the input schema, builds the request from the operation's method and path template, and returns `HTTP <status>`, the `Content-Type`, `Location` and `Retry-After` headers when present, and the response body as text (decoded with the response's charset; a non-text body is summarised as `[<n> bytes of <type>]`). Tool definitions carry a `title` and `annotations` (`readOnlyHint` for GET and HEAD, `destructiveHint` for DELETE), and the description ends with the method and path. Bad arguments are rejected before any request is sent. API errors, redirects and network failures come back as tool errors the agent can read.
 
-**4. Check it in CI.** `plumbbridge check` writes the same findings as a report, in Markdown, JSON, JUnit XML or HTML (in a terminal, a coloured summary), and exits `1` when an operation was skipped:
+**4. Check it in CI.** `plumbbridge check` writes the same findings as a report, in Markdown, JSON, JUnit XML or HTML (in a terminal, a coloured summary), and exits `1` when an operation was skipped and `2` when the description cannot be read:
 
 ```sh
 plumbbridge check openapi.json --format junit --out plumbbridge.xml
@@ -236,6 +244,8 @@ The [GitHub Action](docs/GITHUB_ACTION.md) runs it on every pull request, writes
 ```
 
 **Walkthroughs.** `plumbbridge guide` lists step-by-step walkthroughs (`start`, `bridge`, `connect`). In a terminal they go one step at a time: Enter for the next step, `b` back, `?` for the keys, `q` to quit. More in [docs/](docs/) and [examples/](examples/).
+
+**Terminal look.** Output uses the Plumbnote colours and symbols (✓ ○ ✗, with ASCII fallbacks) in a terminal, and is plain when `NO_COLOR` is set, `TERM=dumb`, or output is not a terminal. `FORCE_COLOR=1` forces colour; `PLUMBNOTE_THEME=light` or `dark` picks the palette. `serve`'s stdout is always JSON-RPC only. See [docs/LOOK_AND_FEEL.md](docs/LOOK_AND_FEEL.md).
 
 ## Put PlumbGate in front
 
@@ -293,9 +303,9 @@ In PlumbBridge:
 
 ## Status
 
-PlumbBridge is for developers who want an agent to use an existing HTTP API without writing a tool wrapper per endpoint. Standard-library Python, no dependencies, nothing leaves your machine except the API calls you configure and a daily update check you can turn off ([docs/PRIVACY.md](docs/PRIVACY.md)).
+PlumbBridge is for developers who want an agent to use an existing HTTP API without writing a tool wrapper per endpoint. Standard-library Python with no dependencies (the terminal app adds Textual, as an optional extra), nothing leaves your machine except the API calls you configure and a daily update check you can turn off ([docs/PRIVACY.md](docs/PRIVACY.md)).
 
-> **Status: early (0.1.0).** The workflow above works and is tested. It has been exercised against the bundled sample and local test servers, not yet against large public API descriptions or a range of MCP clients. See [Limits](#limits).
+> **Status: early (0.2.0).** The workflow above works and is tested. It has been exercised against the bundled sample and local test servers, not yet against large public API descriptions or a range of MCP clients. See [Limits](#limits).
 
 ## Limits
 

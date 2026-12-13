@@ -28,10 +28,10 @@ jobs:
 
 The step fails when an operation of the description cannot become a tool (a parameter name used
 twice, a required header parameter, ...), so a change to the description that would break an agent
-is caught in review. Pin a release tag or commit instead of `@main` once one with the Action exists.
+is caught in review. Pin a release tag such as `@v0.2.0`, or a commit, instead of `@main`.
 
-> The `check` command is new since 0.1.0. Until the next PyPI release, set
-> `package: git+https://github.com/plumbnote/plumbbridge.git`.
+The `check` command is in PlumbBridge 0.2.0 and later, so the Action installs `plumbbridge>=0.2.0`
+from PyPI. A `package` older than that stops the step with a clear error.
 
 ## Inputs
 
@@ -39,7 +39,7 @@ is caught in review. Pin a release tag or commit instead of `@main` once one wit
 |---|---|---|
 | `spec` | (required) | Path to the OpenAPI 3 description (JSON). |
 | `tools` | every GET and HEAD | Operation names to expose, separated by spaces or new lines (like `--tool`). |
-| `package` | `plumbbridge` | What pip installs: latest from PyPI, a pinned `plumbbridge==X.Y.Z`, or a path such as `.`. |
+| `package` | `plumbbridge>=0.2.0` | What pip installs: the latest from PyPI, a pinned `plumbbridge==X.Y.Z` (0.2.0 or later), or a path such as `.`. |
 | `python-version` | `3.12` | Python set up with `actions/setup-python`. Empty: use the runner's Python. |
 | `out` | `plumbbridge-report` | Directory for `report.md`, `report.json`, `report.xml` (JUnit) and `report.html`. |
 | `summary` | `true` | Add the Markdown report to the job summary. |
