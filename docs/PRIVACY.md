@@ -21,6 +21,11 @@ agent's data flow, not PlumbBridge's.
 Apart from the update check below, `tools`, `check`, `config`, `guide` and `skill` make no network
 connection.
 
+The terminal app (`plumbbridge tui`) connects only when you ask it to: **Send** makes the same
+request as `serve` would, **Start server** runs `serve` itself, and a description given as a URL is
+downloaded once (`GET` with `Accept` and `User-Agent: plumbbridge/<version>`, https only, no
+redirects) and saved under `specs/` in the cache folder below.
+
 ## 2. The update check
 
 Once a day at most, PlumbBridge asks GitHub whether a newer release exists:
@@ -53,4 +58,6 @@ reads and writes one comment on the pull request through the GitHub API with the
 ## Files PlumbBridge writes
 
 Only when you ask: the client config files `config --client` names (with a `.bak` copy), the skill
-(`skill install`), reports (`check --out`), plus the two small JSON files above.
+(`skill install`), reports (`check --out`), plus the two small JSON files above. The terminal app also writes
+`tui-first-run` (so the welcome guide shows once) and downloaded descriptions under `specs/`, in
+the same cache folder.

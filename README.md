@@ -100,6 +100,22 @@ Next: plumbbridge tools your-openapi.json
 
 </details>
 
+## The terminal app
+
+```sh
+pipx install "plumbbridge[tui]"
+plumbbridge tui
+```
+
+A full-screen app over the same code as the commands: load a description (a file or an https:// URL),
+browse the tools and their input schemas, expose or hold back each one, dry-run or send a call,
+start and stop the MCP server and watch its log, and copy the config for your agent. `?` opens the
+guide, `d` switches light and dark. Textual is an optional extra, so PlumbBridge itself stays
+dependency-free; without it `plumbbridge tui` prints the install command. Details:
+[docs/TUI.md](docs/TUI.md).
+
+![PlumbBridge terminal app: the Tools tab with the warehouse sample](https://raw.githubusercontent.com/plumbnote/plumbbridge/main/assets/tui.svg)
+
 ## Use it from Claude, Cursor, VS Code or your terminal agent
 
 One command per client, shown with the warehouse sample from the demo (use your own description and API root):
@@ -270,6 +286,7 @@ In PlumbBridge:
 - `serve` exits `0` when the client closes its input, which is the normal way an MCP client stops it.
 - `config` exits `0` when it printed or wrote the entry, and `2` for anything `serve` would refuse at startup or (`--client`) a client config file that is not valid JSON.
 - `skill` exits `0` when it printed the path or installed the skill.
+- `tui` exits `0` when you quit it, and `3` when Textual is not installed (it prints `pip install "plumbbridge[tui]"`). Errors inside the app are shown in it and do not end it.
 - `2`: a bad option, an unreadable or invalid description, an unknown `--tool`, a missing `--base-url`, a bad `--header-env`, or (`serve` and `config`) no exposed tools. `tools` with nothing exposed prints `[]` and the report.
 - `3`: the output was closed while writing, or an unexpected internal error. Errors print one line on stderr; `--debug` (`plumbbridge --debug serve ...` or `plumbbridge serve ... --debug`) or `PLUMB_DEBUG=1` (any value except empty or `0`) adds the traceback. API and network failures during `serve` do not end it: they come back to the agent as tool errors.
 - `130`: Ctrl-C. Calls already sent to the API may take up to `--timeout` to finish before the process ends.
