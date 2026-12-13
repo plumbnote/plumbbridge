@@ -96,5 +96,5 @@ The client runs `serve`; see [Connect your agent](CONNECT_YOUR_AGENT.md). The st
 stderr names the number of tools and the API root:
 
 ```text
-plumbbridge 0.2.0: serving 1 tool for https://api.example.com on stdio
+plumbbridge 0.2.1: serving 1 tool for https://api.example.com on stdio
 ```

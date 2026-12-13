@@ -45,7 +45,7 @@ curl -fsSL https://raw.githubusercontent.com/plumbnote/plumbbridge/main/install.
 pipx install "plumbbridge[tui]"                                                             # any OS, from PyPI
 ```
 
-The installers need Python 3.11+ and Git. They use `pipx` or `uv` when available, otherwise a private virtualenv (`~/.local/share/plumbbridge` or `%LOCALAPPDATA%\plumbbridge`), and never touch your system Python. They install the `v0.2.0` release tag; set `PLUMBBRIDGE_REF=main` to install the latest code instead. The Windows installer includes the terminal app (`plumbbridge[tui]`) and adds a per-user Start Menu shortcut to it (`PLUMBBRIDGE_NO_SHORTCUT=1` skips it); `install.sh` installs the commands only. With pipx, leave out `[tui]` for the commands without Textual. Both scripts are short: [install.sh](install.sh) · [install.ps1](install.ps1).
+The installers need Python 3.11+ and Git. They use `pipx` or `uv` when available, otherwise a private virtualenv (`~/.local/share/plumbbridge` or `%LOCALAPPDATA%\plumbbridge`), and never touch your system Python. They install the `v0.2.1` release tag; set `PLUMBBRIDGE_REF=main` to install the latest code instead. The Windows installer includes the terminal app (`plumbbridge[tui]`) and adds a per-user Start Menu shortcut to it (`PLUMBBRIDGE_NO_SHORTCUT=1` skips it); `install.sh` installs the commands only. With pipx, leave out `[tui]` for the commands without Textual. Both scripts are short: [install.sh](install.sh) · [install.ps1](install.ps1).
 
 ## First run
 
@@ -305,7 +305,7 @@ In PlumbBridge:
 
 PlumbBridge is for developers who want an agent to use an existing HTTP API without writing a tool wrapper per endpoint. Standard-library Python with no dependencies (the terminal app adds Textual, as an optional extra), nothing leaves your machine except the API calls you configure and a daily update check you can turn off ([docs/PRIVACY.md](docs/PRIVACY.md)).
 
-> **Status: early (0.2.0).** The workflow above works and is tested. It has been exercised against the bundled sample and local test servers, not yet against large public API descriptions or a range of MCP clients. See [Limits](#limits).
+> **Status: early (0.2.1).** The workflow above works and is tested. It has been exercised against the bundled sample and local test servers, not yet against large public API descriptions or a range of MCP clients. See [Limits](#limits).
 
 ## Limits
 

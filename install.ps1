@@ -2,7 +2,7 @@
 #   irm https://raw.githubusercontent.com/plumbnote/plumbbridge/main/install.ps1 | iex
 #
 # Env overrides:
-#   PLUMBBRIDGE_REF     git ref to install (default: v0.2.0, the release tag; main for the latest code)
+#   PLUMBBRIDGE_REF     git ref to install (default: v0.2.1, the release tag; main for the latest code)
 #   PLUMBBRIDGE_SOURCE  pip-installable source (default: the GitHub repo at PLUMBBRIDGE_REF)
 #   PLUMBBRIDGE_NO_SHORTCUT=1  skip the Start Menu shortcut to the full-screen app
 #   PLUMBBRIDGE_HOME    venv location when neither pipx nor uv is available (default: %LOCALAPPDATA%\plumbbridge)
@@ -11,7 +11,7 @@
 & {
     $ErrorActionPreference = 'Stop'
 
-    $ref = if ($env:PLUMBBRIDGE_REF) { $env:PLUMBBRIDGE_REF } else { 'v0.2.0' }
+    $ref = if ($env:PLUMBBRIDGE_REF) { $env:PLUMBBRIDGE_REF } else { 'v0.2.1' }
     $src = if ($env:PLUMBBRIDGE_SOURCE) { $env:PLUMBBRIDGE_SOURCE } else { "plumbbridge[tui] @ git+https://github.com/plumbnote/plumbbridge.git@$ref" }
 
     function Write-Step($msg) { Write-Host "plumbbridge-install: $msg" }
