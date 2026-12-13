@@ -614,6 +614,15 @@ class PassOneAuditTests(unittest.TestCase):
         self.assertFalse(result["isError"])
         self.assertEqual(self.api.seen[0][1], "/styles/1?s=a%26admin%3Dtrue%23x&csv=p,q")
 
+    def test_object_query_key_naming_another_declared_parameter_is_refused(self):
+        for key in ("s", "id"):
+            result = self.bridge.call(self.bridge.operations["styles"], {"id": 1, "obj": {"page": 2, key: "x"}})
+            self.assertTrue(result["isError"], key)
+            self.assertIn(f"arguments.obj.{key} has the name of another declared parameter", result["content"][0]["text"])
+        self.assertEqual(self.api.seen, [])  # refused before any request was sent
+        # explode: false keeps the keys inside one value (flat=s,x), so no name is taken over
+        self.assertFalse(self.bridge.call(self.bridge.operations["styles"], {"id": 1, "flat": {"s": "x"}})["isError"])
+
     def test_invalid_or_cut_short_http_responses_are_tool_errors(self):
         for name, kind in (("garbage", "BadStatusLine"), ("short", "IncompleteRead")):
             result = self.bridge.call(self.bridge.operations[name], {})
@@ -961,6 +970,8 @@ class CliTests(unittest.TestCase):
             self.assertTrue(out.startswith(start), out)
             self.assertIn(" -m plumbbridge serve ", out)
             self.assertIn("does not run it", err)
+            if client == "opencode":  # its add command takes no env values: the user sets them by hand
+                self.assertIn('set WH_AUTH under "environment" in opencode.json', err)
         code, out, _ = self.run_main(*setup, "--client", "vscode")
         server = json.loads(out)["servers"]["warehouse"]
         self.assertEqual((code, server["type"], server["command"], server["args"][:3]),
