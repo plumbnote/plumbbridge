@@ -12,15 +12,15 @@ import subprocess
 import sys
 import traceback
 from pathlib import Path
-from typing import Dict, List, Optional
+from typing import Dict, List, NoReturn, Optional
 from urllib.parse import urlsplit
 
 from . import __version__
 from .openapi import Operation, SpecError, build, load, select
-from . import updater
+from . import style, updater
 from .guide import TOPICS, print_all, walk
 from .guide import topics as guide_topics
-from .report import FORMATS, MANY_TOOLS, collect, render
+from .report import FORMATS, MANY_TOOLS, TERMINAL, collect, render
 from .server import Bridge
 
 
@@ -84,6 +84,10 @@ def _headers(pairs: List[str], read: bool = True) -> Dict[str, str]:
 
 
 def _report(exposed: List[Operation], operations: List[Operation], skipped: List[str]) -> None:
+    look = style.err()
+    if look.color:
+        _report_styled(look, exposed, operations, skipped)
+        return
     for op in operations:
         state = "exposed    " if op in exposed else "not exposed"
         hint = "" if op in exposed else f"  (add --tool {op.name})"
@@ -95,6 +99,43 @@ def _report(exposed: List[Operation], operations: List[Operation], skipped: List
     if len(exposed) > MANY_TOOLS:
         print(f"warning: {len(exposed)} tools exposed. Agents choose less accurately among many tools; "
               "consider naming the ones you need with --tool", file=sys.stderr)
+
+
+def _report_styled(look: style.Style, exposed: List[Operation], operations: List[Operation], skipped: List[str]) -> None:
+    """The same report for a terminal: one aligned row per operation, a symbol and colour per state."""
+    rows = []
+    for op in operations:
+        shown = op in exposed
+        rows.append([(look.symbol("ok" if shown else "off"), "success" if shown else "muted"),
+                     ("exposed" if shown else "not exposed", "success" if shown else "muted"),
+                     (op.method.upper(), "bold"), op.path, (op.signature(), "accent" if shown else None),
+                     ("" if shown else f"add --tool {op.name}", "muted")])
+    for line in skipped:
+        label, _, reason = line.partition(": ")
+        method, _, path = label.partition(" ") if " " in label else ("", "", label)
+        rows.append([(look.symbol("fail"), "danger"), ("skipped", "danger"), (method, "bold"), path, (reason, "danger")])
+    lines = look.table(rows, indent="  ")
+    for op, line in zip(operations, lines):  # notes go under their operation, outside the columns
+        print(line, file=sys.stderr)
+        for note in op.notes:
+            print(f"       {look.paint(look.symbol('note') + ' ' + note, 'muted')}", file=sys.stderr)
+    for line in lines[len(operations):]:
+        print(line, file=sys.stderr)
+    parts = [look.paint(f"{len(exposed)} exposed", "success"),
+             look.paint(f"{len(operations) - len(exposed)} held back", "muted")]
+    if skipped:
+        parts.append(look.paint(f"{len(skipped)} skipped", "danger"))
+    print(f"  {look.paint(' · ' if look.unicode else ' | ', 'muted').join(parts)}", file=sys.stderr)
+    if len(exposed) > MANY_TOOLS:
+        print(f"  {look.paint(look.symbol('warn') + ' warning', 'warning', bold=True)} {len(exposed)} tools exposed. "
+              "Agents choose less accurately among many tools; consider naming the ones you need with --tool",
+              file=sys.stderr)
+
+
+def _done(text: str) -> str:
+    """A finished action on stdout: a green check in a terminal, the plain sentence otherwise."""
+    look = style.out()
+    return f"{look.paint(look.symbol('ok'), 'success')} {text}" if look.color else text
 
 
 def _seconds(text: str) -> float:
@@ -115,7 +156,7 @@ EXAMPLES = {
                                                        add it to Claude Desktop (or cursor, gemini, ...)
   plumbbridge skill install                            teach Claude Code how to use PlumbBridge
   plumbbridge check openapi.json --format junit --out plumbbridge.xml
-                                                       a report for CI (markdown, json, junit or html)
+                                                       a report for CI (text, markdown, json, junit or html)
   plumbbridge guide                                    step-by-step walkthroughs
   plumbbridge serve openapi.json --base-url https://api.example.com --header-env Authorization=API_AUTH
 
@@ -169,19 +210,60 @@ Automatic checks run at most once a day in the background and only ever print to
 }
 
 
+_HEADING = re.compile(r"^([a-z][a-z ]*:)(.*)$")  # usage:, options:, examples:, exit codes: ...
+_EXAMPLE = re.compile(r"^(\s+)(plumbbridge(?: \S+)*)(\s{2,}.*)?$")  # a command, then an optional comment
+_OPTION = re.compile(r"^(\s{2})(-[^ ].*?|\{.*?\}|[a-z][\w-]*)(\s{2,}.*)?$")  # -h, --tool NAME, {demo,...}, spec
+_COMMAND = re.compile(r"^(\s{4})([a-z][\w-]*)(\s{2,}.*)?$")  # the list of commands
+
+
+class _Parser(argparse.ArgumentParser):
+    """argparse with the Plumbnote terminal look on --help and on errors. Plain text when colour is off."""
+
+    def format_help(self) -> str:
+        # argparse repeats the metavar as a line of its own above the command list
+        text, look = super().format_help().replace("\n  COMMAND\n", "\n"), style.out()
+        if not look.color:
+            return text
+        lines, after_example = [], False
+        for line in text.split("\n"):
+            heading, example = _HEADING.match(line), _EXAMPLE.match(line)
+            option, command = _OPTION.match(line), _COMMAND.match(line)
+            wrapped = after_example and line.startswith(" " * 20)  # an example's comment, on a line of its own
+            after_example = bool(example) or wrapped
+            if heading:
+                line = look.bold(heading.group(1)) + heading.group(2)
+            elif wrapped:
+                line = look.paint(line, "muted")
+            elif example:
+                line = example.group(1) + look.command(example.group(2)) + look.paint(example.group(3) or "", "muted")
+            elif command:
+                line = command.group(1) + look.bold(command.group(2)) + (command.group(3) or "")
+            elif option:
+                line = option.group(1) + look.paint(option.group(2), "accent") + (option.group(3) or "")
+            lines.append(line)
+        return "\n".join(lines)
+
+    def error(self, message: str) -> "NoReturn":  # type: ignore[override]
+        look = style.err()
+        if not look.color:
+            super().error(message)
+        self.print_usage(sys.stderr)
+        self.exit(2, look.error(message, f"Run {self.prog} --help for the options and examples.") + "\n")
+
+
 def main(argv: Optional[List[str]] = None) -> int:
-    parser = argparse.ArgumentParser(
+    parser = _Parser(
         prog="plumbbridge", description="OpenAPI operations as agent tools.", epilog=EXAMPLES[None],
         formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--version", action="version", version=f"plumbbridge {__version__}")
     parser.add_argument("--debug", action="store_true",
                         help="show a traceback for unexpected errors (or set PLUMB_DEBUG=1)")
-    commands = parser.add_subparsers(dest="command", required=True)
+    commands = parser.add_subparsers(dest="command", required=True, title="commands", metavar="COMMAND")
     demo = "try it on a bundled sample against a simulated local API (no setup, nothing leaves this machine)"
     commands.add_parser("demo", help=demo, description=demo).add_argument(
         "--debug", action="store_true", default=argparse.SUPPRESS, help=argparse.SUPPRESS)
     for name, text in (("tools", "print the tool definitions as JSON, without calling anything"),
-                       ("check", "report what a description yields as tools (markdown, json, junit or html)"),
+                       ("check", "report what a description yields as tools (text, markdown, json, junit or html)"),
                        ("serve", "serve the tools to an agent over MCP (stdio)"),
                        ("config", "print an MCP client config entry that runs serve with these options")):
         sub = commands.add_parser(name, help=text, description=text, epilog=EXAMPLES[name],
@@ -192,7 +274,8 @@ def main(argv: Optional[List[str]] = None) -> int:
         sub.add_argument("--tool", action="append", default=[], metavar="NAME",
                          help="expose exactly this operation (repeatable). Default: every GET and HEAD operation")
         if name == "check":
-            sub.add_argument("--format", choices=FORMATS, default="markdown", help="report format (default markdown)")
+            sub.add_argument("--format", choices=(TERMINAL,) + FORMATS,
+                             help="report format. Default: text in a terminal, markdown when piped or with --out")
             sub.add_argument("--out", metavar="FILE", help="write the report to FILE instead of stdout")
         if name in ("tools", "check"):
             continue
@@ -233,7 +316,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     try:
         return _run(args)
     except SpecError as exc:  # the user's input: one line, never a traceback
-        print(f"plumbbridge: error: {exc}", file=sys.stderr)
+        print(style.err().error(str(exc)), file=sys.stderr)
         return 2
     except KeyboardInterrupt:
         return 130
@@ -241,15 +324,15 @@ def main(argv: Optional[List[str]] = None) -> int:
         # the reader of stdout went away; point stdout at devnull so the exit flush does not fail again
         with contextlib.suppress(OSError):  # also io.UnsupportedOperation: stdout without a file descriptor
             os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
-        print("plumbbridge: error: the output was closed while writing", file=sys.stderr)
+        print(style.err().error("the output was closed while writing"), file=sys.stderr)
         return 3
     except Exception as exc:  # noqa: BLE001 - anything else is ours or the environment's, not the user's
         debug = args.debug or os.environ.get("PLUMB_DEBUG", "") not in ("", "0")
         if debug:
             traceback.print_exc()
         # only the type: a message could quote a header value; --debug shows the rest
-        print(f"plumbbridge: error: unexpected {type(exc).__name__}"
-              f"{'' if debug else ' (run with --debug or PLUMB_DEBUG=1 for details)'}", file=sys.stderr)
+        print(style.err().error(f"unexpected {type(exc).__name__}",
+                                "" if debug else "(run with --debug or PLUMB_DEBUG=1 for details)"), file=sys.stderr)
         return 3
 
 
@@ -259,7 +342,8 @@ def _update_notice() -> None:
         return
     line = updater.notice()
     if line:
-        print(line, file=sys.stderr)
+        look = style.err()
+        print(look.paint(line, "warning") if look.color else line, file=sys.stderr)
     updater.background()
 
 
@@ -267,29 +351,32 @@ def _update_check(on: Optional[bool]) -> int:
     if on is not None:
         if not updater.set_enabled(on):
             raise OSError(f"could not write {updater.state_dir() / 'settings.json'}")
-        print(f"Automatic update check turned {'on' if on else 'off'}.")
+        print(_done(f"Automatic update check turned {'on' if on else 'off'}."))
         if on and updater.disabled_reason():
             print(f"It still will not run: {updater.disabled_reason()}.")
         return 0
     try:
         result = updater.check_now()
     except updater.UpdaterError as exc:
-        print(f"plumbbridge: error: {exc}", file=sys.stderr)
+        print(style.err().error(str(exc)), file=sys.stderr)
         return 3
     if result["update_available"]:
-        print(f"PlumbBridge {result['latest']} is available (you have {__version__}): {result['url']}")
-        print("Update with: pipx upgrade plumbbridge  (or: python -m pip install -U plumbbridge)")
+        look = style.out()
+        print(look.paint(f"PlumbBridge {result['latest']} is available (you have {__version__}): ", "warning")
+              + look.command(result["url"]) if look.color else
+              f"PlumbBridge {result['latest']} is available (you have {__version__}): {result['url']}")
+        print(f"Update with: {look.command('pipx upgrade plumbbridge')}  (or: python -m pip install -U plumbbridge)")
     elif result["latest"] is None:
         print(f"No PlumbBridge release is published yet (you have {__version__}).")
     else:
-        print(f"PlumbBridge {__version__} is up to date (latest release {result['latest']}).")
+        print(_done(f"PlumbBridge {__version__} is up to date (latest release {result['latest']})."))
     return 0
 
 
 def _run(args: argparse.Namespace) -> int:
     if args.command == "guide":
         if not args.topic:
-            print(guide_topics())
+            print(guide_topics(style.out()))
         elif args.all or not (sys.stdin.isatty() and sys.stdout.isatty()):
             print_all(args.topic)
         else:
@@ -306,18 +393,22 @@ def _run(args: argparse.Namespace) -> int:
     operations, skipped = build(spec)
     exposed = select(operations, args.tool)
     if args.command == "check":
-        text = render(collect(args.spec, spec, operations, exposed, skipped), args.format)
+        fmt = args.format or (TERMINAL if not args.out and sys.stdout.isatty() else "markdown")
+        # colour only on a terminal; a file always gets plain text
+        text = render(collect(args.spec, spec, operations, exposed, skipped), fmt, None if args.out else style.out())
         if args.out:
             Path(args.out).parent.mkdir(parents=True, exist_ok=True)
             Path(args.out).write_text(text, encoding="utf-8")
-            print(f"plumbbridge: {args.format} report written to {args.out}", file=sys.stderr)
+            look = style.err()
+            print(f"{look.paint(look.symbol('ok'), 'success')} {fmt} report written to {look.command(args.out)}"
+                  if look.color else f"plumbbridge: {fmt} report written to {args.out}", file=sys.stderr)
         else:
             sys.stdout.write(text)
         return 1 if skipped else 0
     _report(exposed, operations, skipped)
     if args.command == "tools":
         print(json.dumps([op.tool() for op in exposed], indent=2))
-        if skipped:  # the description has operations that could not become tools: a finding, exit 1
+        if skipped and not style.err().color:  # a finding, exit 1; in colour the summary line already says it
             print(f"plumbbridge: {len(skipped)} operation{'' if len(skipped) == 1 else 's'} skipped "
                   "(see the skipped lines above)", file=sys.stderr)
             return 1
@@ -338,8 +429,11 @@ def _run(args: argparse.Namespace) -> int:
             return 0
         return _setup_client(args.client, name, entry, args.print_only)
     bridge = Bridge(exposed, base_url, _headers(args.header_env), args.timeout, spec)
-    print(f"plumbbridge {__version__}: serving {len(exposed)} tool{'' if len(exposed) == 1 else 's'} for {bridge.base_url} on stdio",
-          file=sys.stderr)
+    look = style.err()  # stderr only: stdout is the MCP stream
+    count = f"{len(exposed)} tool{'' if len(exposed) == 1 else 's'}"
+    print(f"{look.paint(look.symbol('dot'), 'success')} {look.bold('plumbbridge')} {__version__} serving {look.bold(count)} "
+          f"for {look.command(bridge.base_url)} on stdio {look.paint('(Ctrl-C to stop)', 'muted')}" if look.color else
+          f"plumbbridge {__version__}: serving {count} for {bridge.base_url} on stdio", file=sys.stderr)
     bridge.serve(sys.stdin.buffer, sys.stdout.buffer)
     return 0  # the client closed its input: a normal stop
 
@@ -427,7 +521,7 @@ def _setup_client(client: str, name: str, entry: dict, print_only: bool) -> int:
             print(f"plumbbridge: --print: nothing was written to {path}", file=sys.stderr)
             return 0
         _write(path, text)
-        print(f'Added "{name}" to {path}')
+        print(_done(f'Added "{name}" to {path}'))
         if env:
             print(f"Fill in the env value{'s' if len(env) > 1 else ''} ({', '.join(env)}) in that file; "
                   "PlumbBridge never writes a secret.")
@@ -464,7 +558,7 @@ def _skill(action: str) -> int:
         return 0
     target = Path.home() / ".claude" / "skills" / "plumbbridge" / "SKILL.md"
     _write(target, SKILL.read_text(encoding="utf-8"))
-    print(f"Installed the PlumbBridge skill to {target}")
+    print(_done(f"Installed the PlumbBridge skill to {target}"))
     print("Claude Code loads it in new sessions. For Claude.ai or Claude Desktop, zip the folder of "
           "`plumbbridge skill path` and upload it under Settings > Capabilities > Skills.")
     return 0

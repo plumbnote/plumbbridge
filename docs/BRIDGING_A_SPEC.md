@@ -77,13 +77,15 @@ The full list is in the README's [Limits](https://github.com/plumbnote/plumbbrid
 ## Keep a report
 
 ```sh
+plumbbridge check openapi.json
 plumbbridge check openapi.json --format markdown
 plumbbridge check openapi.json --tool lookup_stock --format html --out report.html
 plumbbridge check openapi.json --format json --out report.json
 plumbbridge check openapi.json --format junit --out plumbbridge.xml
 ```
 
-All four formats hold the same findings: every operation with its signature and whether it is
+In a terminal, `check` prints a coloured summary (`--format text`); piped or written with `--out`,
+it defaults to Markdown. All five formats hold the same findings: every operation with its signature and whether it is
 exposed, every skipped operation with its reason, and a warning above 40 exposed tools. `check`
 exits `1` when an operation was skipped and `2` when the description cannot be read. In CI, use the
 [GitHub Action](GITHUB_ACTION.md).

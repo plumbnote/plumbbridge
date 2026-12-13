@@ -18,6 +18,8 @@ header_pages:
   - BRIDGING_A_SPEC.md
   - GITHUB_ACTION.md
   - BENCHMARK.md
+  - LOOK_AND_FEEL.md
   - blog.md
 exclude:
   - benchmark/*.json
+  - design/*.py
